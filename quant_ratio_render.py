@@ -441,7 +441,8 @@ def render_module_v6():
     shadow_box = _v6_box(
         "📈 影子实盘（前向跟踪）",
         (f"T+1 {_v6_pct(shadow.get('t1_wr'))}" if shadow.get("t1_wr") is not None else "—"),
-        (f"已结算 {shadow.get('n_settled_t1')} 笔 · 累计 {shadow.get('cum_t1')}%")
+        (f"已结算 {shadow.get('n_settled_t1')} 笔 · 累计 {shadow['cum_t1']:.1f}%"
+         if isinstance(shadow.get("cum_t1"), (int, float)) else f"已结算 {shadow.get('n_settled_t1')} 笔")
         if shadow.get("n_settled_t1") else "样本不足")
 
     # ── 决策单（阶段自适应行业臂）──
