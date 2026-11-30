@@ -21,3 +21,4 @@
 {"date": "2026-11-27", "time": "15:01", "main_flow_cum_yi": 1076.73, "etf_amt_yi": 353.77, "delta_yi": 176.26, "pct_rank_of_hist": 100, "triggered": true, "direction": "净流入突增", "stale": false}
 {"date": "2026-11-30", "time": "11:00", "main_flow_cum_yi": 1076.73, "etf_amt_yi": 138.12, "delta_yi": null, "pct_rank_of_hist": 95, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-11-30", "time": "14:01", "main_flow_cum_yi": 1076.73, "etf_amt_yi": 234.02, "delta_yi": null, "pct_rank_of_hist": 95, "triggered": false, "direction": "", "stale": true}
+{"date": "2026-11-30", "time": "15:02", "main_flow_cum_yi": 461.36, "etf_amt_yi": 315.05, "delta_yi": null, "pct_rank_of_hist": 90, "triggered": false, "direction": "", "stale": false}
