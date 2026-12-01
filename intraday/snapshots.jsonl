@@ -25,3 +25,4 @@
 {"date": "2026-12-01", "time": "10:03", "main_flow_cum_yi": 481.59, "etf_amt_yi": 38.26, "delta_yi": null, "pct_rank_of_hist": 86, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-12-01", "time": "11:01", "main_flow_cum_yi": -281.26, "etf_amt_yi": 67.74, "delta_yi": null, "pct_rank_of_hist": 40, "triggered": false, "direction": "", "stale": false}
 {"date": "2026-12-01", "time": "14:01", "main_flow_cum_yi": 481.59, "etf_amt_yi": 112.39, "delta_yi": 762.85, "pct_rank_of_hist": 86, "triggered": false, "direction": "", "stale": true}
+{"date": "2026-12-01", "time": "15:01", "main_flow_cum_yi": -556.59, "etf_amt_yi": 183.53, "delta_yi": -275.33, "pct_rank_of_hist": 15, "triggered": true, "direction": "净流出突增", "stale": false}
