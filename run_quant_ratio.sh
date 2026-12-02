@@ -6,6 +6,8 @@
 #   1. 渲染后跑 verify_quant.py 闸门 —— 校验不过就不提交、不推送
 #   2. 推送加去重/冷却：同一信号当天只推一次，避免恒真信号天天刷屏
 #   3. cron 首跑待验证：页面文案与 scripts 保持一致
+# v5 (2026-12-02): QUANT_NO_PUSH=1 时跳过第 5 步独立信号推送；
+#   18:30 由 dashboard_evening_summary.py 统一发一条晚报（7 段 + 链接），信号并入。
 
 set -e
 
@@ -58,7 +60,11 @@ echo ""
 echo "[5/5] 检查投资信号..."
 SIGNAL_FILE="${DASHBOARD_PATH}/quant_push_signal.txt"
 # 推送逻辑收敛到 quant_push.py（与 T+1 终刷共用；去重键=数据日+信号hash）
-if [ -f "${SIGNAL_FILE}" ] && ! grep -q "无触发" "${SIGNAL_FILE}"; then
+# 2026-12-02: 18:30 由 dashboard_evening_summary.py 统一发一条晚报（7 段 + 链接），
+# 信号触发已并入晚报；设 QUANT_NO_PUSH=1 时这里不再单独推送，避免双消息。
+if [ "${QUANT_NO_PUSH:-0}" = "1" ]; then
+    echo "（QUANT_NO_PUSH=1：信号并入 18:30 晚报，静默）"
+elif [ -f "${SIGNAL_FILE}" ] && ! grep -q "无触发" "${SIGNAL_FILE}"; then
     ${PY} "${DASHBOARD_PATH}/quant_push.py" || true
 else
     echo "（无触发，静默）"

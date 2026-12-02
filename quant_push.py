@@ -87,6 +87,58 @@ def push(context=""):
     return 0
 
 
+def push_notice(text: str, key: str = "") -> int:
+    """发送非信号类通知（如 T+1 次日修订）；不依赖 quant_push_signal.txt。
+
+    2026-12-02: 用户要求 09:17 复核若与 22:17 不同必须推送 —— 但修订后信号行可能
+    仍是「无触发」，signal-hash 去重会静默。此函数按 key+正文 hash 去重，独立发送。
+    """
+    import datetime as _dt
+    import hashlib as _hl
+    if not text.strip():
+        return 0
+    token = None
+    try:
+        with open(ENV, "rb") as fh:
+            for line in fh:
+                if b"TELEGRAM_BOT_TOKEN" in line and not line.startswith(b"#"):
+                    token = line.strip().split(b"=", 1)[1].decode("utf-8")
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 读取 .env 失败: {e}")
+    if not token:
+        print("⚠️ 未找到 TELEGRAM_BOT_TOKEN，跳过通知")
+        return 1
+    notice_state = os.path.expanduser("~/.hermes/state/quant_notice_state.json")
+    digest = _hl.sha1(text.encode()).hexdigest()[:12]
+    state = {}
+    try:
+        state = json.load(open(notice_state, encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        state = {}
+    dedup_key = key or "notice"
+    if state.get(dedup_key) == digest:
+        print(f"⏭  通知已发过（{dedup_key} / {digest}），跳过")
+        return 0
+    import requests
+    r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                      json={"chat_id": "8632265776", "text": text,
+                            "parse_mode": "HTML", "disable_web_page_preview": True},
+                      timeout=20)
+    try:
+        body = r.json()
+    except Exception:  # noqa: BLE001
+        body = {}
+    if body.get("ok"):
+        state[dedup_key] = digest
+        os.makedirs(os.path.dirname(notice_state), exist_ok=True)
+        json.dump(state, open(notice_state, "w", encoding="utf-8"),
+                  ensure_ascii=False)
+        print(f"✅ 通知已推送 Telegram (message_id={body['result']['message_id']})")
+        return 0
+    print(f"⚠️ 通知推送失败: {r.text[:120]}")
+    return 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--context", default="", help="附加在消息标题后的说明")

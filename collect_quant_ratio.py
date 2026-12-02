@@ -638,13 +638,17 @@ def evaluate_signals(etf, flows):
     missing = etf.get('netbuy_today_missing') or []
     p = _pct_rank(hist, today) if complete_today else None
     p80 = _quantile(hist, 0.8) if complete_today else None
-    add('国家队ETF净申购（沪深合计）', today, '亿', (p is not None and p >= 80),
+    # 2026-12-02 P1-6: 国家队判定单一 owner = 趋势系统 ④ V6 雷达。
+    # 本看板 ① 的全宽基 ETF 净申购保留为「数据层背景」，不再触发信号，
+    # 避免 88 只宽基的 13 日分位与 8 核心 streak 规则给出互相矛盾的答案。
+    add('全宽基ETF净申购（背景，不触发）', today, '亿', False,
         percentile=p,
         baseline=(f'近{len([h for h in hist if h is not None])}日80分位 {p80}亿' if p80 is not None
                   else ('今日数据不完整' if not complete_today else '历史不足')),
-        direction=f'国家队大额申购（P{p}，{today}亿）' if (p is not None and p >= 80) else '',
-        note='份额日变化×价格；沪市 T+1 发布、深市当日；ETF成交额含二级换手，不是净申购'
-             + (f'；⚠️ 今日缺 {"、".join(missing) or "单侧市场"} → 标记 incomplete，不计分位、不触发'
+        direction='',
+        note='份额日变化×价格；沪市 T+1 发布、深市当日；ETF成交额含二级换手，不是净申购。'
+             '国家队进出场判定以 ④ 趋势系统雷达（8 核心 streak/1%/广度）为准'
+             + (f'；⚠️ 今日缺 {"、".join(missing) or "单侧市场"} → 标记 incomplete'
                 if not complete_today else ''),
         data_incomplete=not complete_today)
 
@@ -672,7 +676,8 @@ def evaluate_signals(etf, flows):
 
     triggered = [s for s in sigs if s['triggered']]
     print(f"✅ 投资信号: {len(triggered)}/{len(sigs)} 触发 → " + "; ".join(s['name'] for s in triggered))
-    return {'rules': {'etf_netbuy': '净申购 ≥ 近20日80分位', 'main_flow': '|z|≥1'},
+    return {'rules': {'etf_netbuy': '背景指标（不触发；国家队信号见 ④ 趋势系统雷达）',
+                      'main_flow': '|z|≥1'},
             'signals': sigs, 'triggered_count': len(triggered),
             'push_line': ' | '.join(f"📢 {s['direction'] or s['name']} (当前{s['current']}{s['unit']})"
                                     for s in triggered)}

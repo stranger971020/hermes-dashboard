@@ -255,10 +255,11 @@ def render_module1(d):
                  f'⚠️ 今日仅单市场口径（缺{_miss}）：已标 incomplete，'
                  f'<b>不计分位、不触发信号</b></div>') if incomplete_today else ''
     return f"""<section class="section" id="sec-national">
-<h2>① 国家队资金动向 <span style="font-size:12px;color:#90a4ae;font-weight:400">主指标＝宽基ETF份额净申购</span>{_refresh_tag(d.get('generated_at'))}{_etf_data_note(etf)}</h2>
+<h2>① 全宽基 ETF 净申购（数据层） <span style="font-size:12px;color:#90a4ae;font-weight:400">背景指标 · 国家队信号见 ④</span>{_refresh_tag(d.get('generated_at'))}{_etf_data_note(etf)}</h2>
 <div class="sub">{etf.get('netbuy_basis','')}</div>
+<div style="font-size:11.5px;color:#b45309;margin:2px 0 8px">⚠️ 本段为数据层背景（88 只宽基，不触发信号）；国家队进出场判定以 ④ 趋势系统雷达（8 核心 streak/1%/广度）为准。</div>
 <div class="flow-grid">
-  <div class="flow-box primary"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">宽基ETF今日<b>净申购</b>（沪深合计·国家队代理）</div>
+  <div class="flow-box primary"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">全宽基ETF今日<b>净申购</b>（沪深合计·背景）</div>
     <span class="big-num {net_color}">{_fmt(net_today, '亿')}</span><br>{_sparkline(net, 'net_yi')}
     <div style="font-size:11.5px;color:#607d8b;margin-top:4px;line-height:1.9">
       沪市（T+1） <b>{sh_txt}</b> · 深市（当日{sz_state}） <b>{sz_txt}</b><br>

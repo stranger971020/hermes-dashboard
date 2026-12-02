@@ -7,11 +7,12 @@
     实测 2026-11-24 21:32 仍只有 11-23）。
   · 因此 18:30 只出「深市 + 合计（暂缺沪）」；之后每小时轮询，直到沪市发布。
 
-每小时一次（cron 22:00-次日 09:00）：
-  1. 深市：与 18:30 快照逐只对比，记录仍有几只变化；连续 2 次不变 → sz_final。
-  2. 沪市：轮询 T+1 份额；一旦发布 → 同时抓沪深两侧、复算合计与信号。
-  3. 任一侧有新数据 → 重渲染 + verify + **Telegram 推送**（去重：数据日+信号hash）
-     + git commit/push。
+每天两次（cron 22:17 初抓 / 次日 09:17 复核；2026-12-02 由每小时 12 次收敛）：
+  1. 22:17：抓沪深两侧；深市一次采样即武装次日复核（不再要求连续 2 次不变）；
+     沪市未发布则等 09:17。有新数据 → 重渲染 + verify + 信号推送 + git。
+  2. 09:17：复核深市修订与沪市份额；**若与 22:17 不同 → 独立修正通知推送**
+     （即使信号仍是「无触发」，不再被 signal-hash 去重吞掉）。
+  3. 09:17 复核通过后才置 done；主流程不依赖 23/00/…/08 点的中间轮询。
 
 2026-11-26 修正「01:17 就 done、08-09 点修订窗口被漏掉」：
   · 实测证据（verify_t1_nextday.py，11-24 → 11-25 09:07）：晚间深市 2.69亿，
@@ -43,6 +44,19 @@ SH_CACHE = os.path.join(DASH, "cache", "etf_shares_sse.json")
 PRICE_BASIS = os.path.join(DASH, "cache", "etf_price_basis.json")
 STATE = os.path.join(DASH, "cache", "t1_refresh_state.json")
 PY = sys.executable
+
+# 2026-12-02: 把交易所份额同步到趋势系统 etf_share（国家队 11 池），
+# 让 V6/国家队日报用同一数据日期，不再等 Tushare 的滞后。审计写入 etf_share_ingest。
+TREND_DB = os.path.expanduser(
+    "~/projects/trend-trading-system/data_storage/sw_index_data.db")
+NT_POOL = {
+    "510300.SH": "华泰柏瑞沪深300ETF", "510310.SH": "易方达沪深300ETF",
+    "510330.SH": "华夏沪深300ETF", "159919.SZ": "嘉实沪深300ETF",
+    "510050.SH": "华夏上证50ETF", "510500.SH": "南方中证500ETF",
+    "512100.SH": "南方中证1000ETF", "159845.SZ": "华夏中证1000ETF",
+    "588000.SH": "科创50ETF", "159915.SZ": "创业板ETF",
+    "512480.SH": "半导体ETF",
+}
 # 早间复核窗口（cron 08:17 / 09:17）。09 点这轮通过后才置 done。
 MORNING_HOURS = (8, 9)
 
@@ -62,10 +76,18 @@ def save_json(path, obj):
 
 
 def sse_snapshot(date_iso):
-    """{code: (name, shares)}；未发布返回 None。"""
+    """{code: (name, shares)}；未发布/日期不一致返回 None。
+
+    2026-12-02: 增加数据日期守卫 — 接口返回的「统计日」必须等于请求日，
+    防止把上一交易日/空响应当成本日数据写入。
+    """
     try:
         df = C.ak.fund_etf_scale_sse(date=date_iso.replace("-", ""))
         df.columns = ["序号", "代码", "简称", "类型", "统计日", "份额"]
+        dates = {str(x) for x in df["统计日"].dropna().unique()}
+        if date_iso not in dates:
+            print(f"[sse_snapshot] 日期不一致: 请求 {date_iso}, 返回 {sorted(dates)[:3]}")
+            return None
         return {str(c): (str(n), C._safe_float(v))
                 for c, n, v in zip(df["代码"], df["简称"], df["份额"])}
     except Exception:  # noqa: BLE001
@@ -77,6 +99,67 @@ def szse_snapshot():
     df["基金代码"] = df["基金代码"].astype(str)
     return {c: C._safe_float(v) for c, v in zip(df["基金代码"], df["基金份额"])
             if C._safe_float(v) is not None}
+
+
+def sync_national_team_shares(D, now_dt):
+    """交易所 11 池份额 → 趋势系统 etf_share + ingest 审计（日期守卫）。
+
+    2026-12-02: 让 V6/国家队日报直接使用交易所 D 日份额，不再等 Tushare 的滞后。
+    SSE 快照已带「统计日」守卫（见 sse_snapshot）；SZSE 快照无日期字段，以调用方
+    传入的 D 为准，并记录 ingest 供健康检查对齐。
+    """
+    import sqlite3
+    sse = sse_snapshot(D)
+    try:
+        szse = szse_snapshot()
+    except Exception as e:  # noqa: BLE001
+        print(f"[国家队份额同步] 深市快照失败: {e}")
+        szse = None
+    conn = sqlite3.connect(TREND_DB)
+    try:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS etf_share (
+            trade_date TEXT NOT NULL, ts_code TEXT NOT NULL,
+            name TEXT, fd_share REAL, PRIMARY KEY (trade_date, ts_code)
+        );
+        CREATE TABLE IF NOT EXISTS etf_share_ingest (
+            source TEXT NOT NULL, data_date TEXT NOT NULL, fetched_at TEXT NOT NULL,
+            rows INTEGER, status TEXT, detail TEXT,
+            PRIMARY KEY (source, data_date, fetched_at)
+        );
+        """)
+        now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+        def _upsert(snapshot, market):
+            rows = []
+            for code, name in NT_POOL.items():
+                if not code.endswith("." + market) or not snapshot:
+                    continue
+                v = snapshot.get(code[:6])
+                if v is None:
+                    continue
+                shares = v[1] if isinstance(v, tuple) else v
+                if shares is None:
+                    continue
+                rows.append((D, code, name, float(shares) / 1e4))  # 份 → 万份
+            if rows:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO etf_share VALUES (?,?,?,?)", rows)
+            status = "ok" if rows else ("missing" if snapshot is None else "empty")
+            source = "exchange_sse" if market == "SH" else "exchange_szse"
+            conn.execute(
+                "INSERT OR REPLACE INTO etf_share_ingest VALUES (?,?,?,?,?,?)",
+                (source, D, now, len(rows), status, f"pool={len(rows)}"))
+            return len(rows)
+
+        n_sh = _upsert(sse, "SH")
+        n_sz = _upsert(szse, "SZ")
+        conn.commit()
+        print(f"[国家队份额同步] D={D} 沪={n_sh} 深={n_sz}")
+    except Exception as e:  # noqa: BLE001
+        print(f"[国家队份额同步] 失败: {e}")
+    finally:
+        conn.close()
 
 
 def tencent_prices(codes, market="sh"):
@@ -326,6 +409,22 @@ def publish(d, D, etf, entry, context):
     return 0
 
 
+def revision_text(D: str, old: dict, new: dict, etf_changed: bool,
+                  flows_changed: bool) -> str:
+    """09:17 复核与 22:17 初值不同时的修正通知正文。"""
+    def fmt(x):
+        return "—" if x is None else f"{x:+.2f}亿"
+    lines = [
+        f"📊 ETF 份额次日复核修正（数据日 {D}）",
+        f"22:17: 沪市 {fmt(old.get('sh'))} / 深市 {fmt(old.get('sz'))} / 合计 {fmt(old.get('net'))}",
+        f"09:17: 沪市 {fmt(new.get('sh'))} / 深市 {fmt(new.get('sz'))} / 合计 {fmt(new.get('net'))}",
+    ]
+    if flows_changed:
+        lines.append("主力资金序列也有修订")
+    lines.append("https://stranger971020.github.io/hermes-dashboard/dashboard_investment.html")
+    return "\n".join(lines)
+
+
 def main():
     now_dt = datetime.now()
     now = now_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -348,6 +447,12 @@ def main():
                                   "done": False, "last_sz_change": None})
     st.setdefault("morning_verified", False)
     st.setdefault("flows_morning_verified", False)
+    # 2026-12-02: 同步交易所 11 池份额到趋势系统（日期守卫 + ingest 审计），
+    # 让 V6/国家队日报使用同一 D 日数据；失败不阻断看板主流程。
+    try:
+        sync_national_team_shares(D, now_dt)
+    except Exception as e:  # noqa: BLE001
+        print(f"[国家队份额同步] 异常（不阻断看板）: {e}")
     if st.get("done"):
         print(f"[{now}] D={D} 已完成终刷与早间复核，零网络退出")
         return 0
@@ -361,12 +466,24 @@ def main():
     #    主力资金用户实测次日 8-9 点才定稿。09 点这轮通过后才置 done。
     if is_morning and not st.get("morning_verified"):
         if sh_done and sz_final_before:
+            old_vals = {"sh": entry.get("sh_yi"), "sz": entry.get("sz_yi"),
+                        "net": entry.get("net_yi")}
             etf_changed, verified = morning_recheck(d, D, etf, entry, st, now_dt)
             flows_changed = morning_recheck_flows(d, D, st, now_dt)
             if etf_changed or flows_changed:
                 rc = publish(d, D, etf, entry, "T+1 次日复核")
                 if rc:
                     return rc
+                # 2026-12-02: 修订后信号行可能仍是「无触发」，signal-hash 去重会静默；
+                # 用户要求 09:17 与 22:17 不同必须推送 —— 走独立通知通道。
+                new_vals = {"sh": entry.get("sh_yi"), "sz": entry.get("sz_yi"),
+                            "net": entry.get("net_yi")}
+                try:
+                    P.push_notice(
+                        revision_text(D, old_vals, new_vals, etf_changed, flows_changed),
+                        key=f"t1-revision|{D}")
+                except Exception as e:  # noqa: BLE001
+                    print(f"[早间复核] 修订通知发送失败: {e}")
             if hour >= 9 and verified:
                 st["morning_verified"] = True
                 st["done"] = True
@@ -453,7 +570,9 @@ def main():
                         print(f"[{now}] 深市有变化但复算失败（价格缺失），保留旧值，下轮重试")
                 else:
                     st["sz_unchanged_polls"] = int(st.get("sz_unchanged_polls", 0)) + 1
-            st["sz_final"] = int(st.get("sz_unchanged_polls", 0)) >= 2
+            # 2026-12-02: 改为每天两次（22:17 初抓 / 09:17 复核）后，晚间只有一次采样，
+            # 不能再用「连续 2 次不变」；一次采样即武装次日复核，终值由 09:17 复核决定。
+            st["sz_final"] = int(st.get("sz_unchanged_polls", 0)) >= 1
 
     # 3) 应用沪市新值
     if sh_new is not None:
