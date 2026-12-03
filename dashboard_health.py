@@ -113,6 +113,16 @@ def check_margin(d, D, phase, crit, warn):
         warn.append("⑩ 行业杠杆汇总为空（行业映射或 margin_cache 缺数据）")
 
 
+def check_crowding(d, crit, warn):
+    c = d.get("crowding") or {}
+    if not c.get("status"):
+        warn.append("⑩ 资金拥挤度缺失（两融/ETF/主力流数据不全）")
+        return
+    for k in ("margin5", "etf5_yi"):
+        if c.get(k) is None:
+            warn.append(f"⑩ 拥挤度缺腿：{k}")
+
+
 def check_news(d, crit, warn):
     n = d.get("news_digest") or {}
     nd = n.get("date")
@@ -338,6 +348,7 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     check_activity(crit, warn)
     check_holdings(crit, warn)
     check_margin(d, D, phase, crit, warn)
+    check_crowding(d, crit, warn)
     check_html_sections(sev)
     return crit, warn, info
 

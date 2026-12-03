@@ -935,6 +935,17 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
     }
 
 
+def collect_crowding():
+    """资金拥挤度：两融 × ETF × 主力流（P3 结论展示，不做交易信号）。"""
+    try:
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.margin_crowding import compute
+        return compute()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 拥挤度计算失败: {type(e).__name__}: {str(e)[:80]}")
+        return None
+
+
 def main():
     t0 = time.time()
     print("=== quant-ratio v5: 国家队资金 + 要闻 + 信号 ===\n")
@@ -955,6 +966,7 @@ def main():
     etf = collect_etf(trading_dates, today_iso)
     news = collect_news_digest()
     margin = collect_margin()
+    crowding = collect_crowding()
     signals = evaluate_signals(etf, flows)
 
     data = {
@@ -967,6 +979,7 @@ def main():
         'etf': etf,
         'flows': flows,
         'margin': margin,
+        'crowding': crowding,
         'news_digest': news,
         'signals': signals,
     }

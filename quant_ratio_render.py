@@ -1231,6 +1231,18 @@ def render_module_margin(d):
         f'<td>{html.escape(str(x.get("quadrant") or "—"))}</td>'
         f'<td class="num">{x.get("n_stocks", 0)}</td></tr>'
         for x in (inds[:5] + inds[-5:] if len(inds) > 10 else inds))
+    crowd = d.get("crowding") or {}
+    crowd_html = ""
+    if crowd.get("status"):
+        _cc = "#b45309" if crowd.get("crowded") else "#475569"
+        crowd_html = (f'<div style="margin-top:12px;padding:10px 12px;border-left:3px solid {_cc};'
+                      f'background:#fff7ed;font-size:11.5px;color:#334155">'
+                      f'🚦 资金拥挤度：<b>{html.escape(str(crowd.get("status")))}</b>'
+                      f'（两融5 {crowd.get("margin5", 0):+.2f}% · '
+                      f'ETF5 {crowd.get("etf5_yi", 0):+.0f}亿 · '
+                      f'主力5 {(crowd.get("main5_yi") or 0):+.0f}亿）'
+                      f'<br><span style="color:#90a4ae">{html.escape(str(crowd.get("note", "")))}'
+                      f' · asof 两融{crowd.get("asof_margin", "—")}/ETF{crowd.get("asof_etf", "—")}/主力{crowd.get("asof_main", "—")}</span></div>')
     ind_html = ""
     if ind_rows:
         ind_html = f"""
@@ -1264,6 +1276,7 @@ def render_module_margin(d):
 <th class="num">融券(亿)</th><th class="num">两融合计(亿)</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 {ind_html}
+{crowd_html}
 <div class="kv" style="margin-top:10px;color:#90a4ae">
   ⚠️ 两融是 T+1 数据（官方晚间/次日早间发布），18:30 的 asof 通常是上一交易日。
   融资余额上升 = 杠杆资金加仓（风险偏好升，也可能是追高）；快速下降 = 去杠杆/被动平仓压力。
