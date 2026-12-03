@@ -143,6 +143,8 @@ def main(argv=None) -> int:
                     choices=("evening", "backfill", "final", "morning", "crash"))
     ap.add_argument("--error", default="")
     ap.add_argument("--notify", action="store_true")
+    ap.add_argument("--force", action="store_true",
+                    help="忽略同日去重，强制发送（手动测试用）")
     args = ap.parse_args(argv)
 
     crit, warn, info = check(args.phase, args.error)
@@ -160,7 +162,8 @@ def main(argv=None) -> int:
         state_path = os.path.expanduser(
             "~/.hermes/state/dashboard_health_notice.json")
         st = _load(state_path, {}) or {}
-        if st.get("date") == D and st.get("sig") == f"{level}:{sig}":
+        if (not args.force and st.get("date") == D
+                and st.get("sig") == f"{level}:{sig}"):
             print(f"⏭  今日同组问题已报过（{level}:{sig}），跳过")
         else:
             P.push_notice(msg, key=f"dash-health|{D}|{level}:{sig}")
