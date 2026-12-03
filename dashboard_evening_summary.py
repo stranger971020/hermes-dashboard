@@ -213,6 +213,11 @@ def build() -> tuple[str, str | None]:
     if mf_today is not None:
         src = "Tushare 聚合" if flows.get("main_flow_fallback") else "东财"
         lines.append(f"　全市场主力净流入：{mf_today:+.2f}亿（{src}）")
+    sp = d.get("strategy_split") or {}
+    if sp:
+        t = sp.get("trend") or {}; r = sp.get("reversal") or {}
+        lines.append(f"　趋势轨：{t.get('action', '—')}（{t.get('state', '—')} · 暴露 {t.get('exposure', 0):.0%}）")
+        lines.append(f"　反转轨：{r.get('action', '—')}（{r.get('regime', '—')} · {r.get('position_hint', '—')}）")
     ht = d.get("heat") or {}
     if ht.get("heat") is not None:
         lines.append(f"　过热复合分：{ht.get('heat', 0):.0f}/100（{ht.get('label', '—')}；仅预警）")

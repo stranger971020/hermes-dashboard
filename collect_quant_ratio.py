@@ -935,6 +935,17 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
     }
 
 
+def collect_strategy_split():
+    """趋势轨 / 反转轨独立快照（不合并）。"""
+    try:
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.strategy_split import snapshot
+        return snapshot()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 策略分轨快照失败: {type(e).__name__}: {str(e)[:80]}")
+        return None
+
+
 def collect_heat():
     """过热复合分 0-100（等权：仓位/加速/价格/交易/广度/资金，样本外验证）。"""
     try:
@@ -979,6 +990,7 @@ def main():
     margin = collect_margin()
     crowding = collect_crowding()
     heat = collect_heat()
+    strategy_split = collect_strategy_split()
     signals = evaluate_signals(etf, flows)
 
     data = {
@@ -993,6 +1005,7 @@ def main():
         'margin': margin,
         'crowding': crowding,
         'heat': heat,
+        'strategy_split': strategy_split,
         'news_digest': news,
         'signals': signals,
     }

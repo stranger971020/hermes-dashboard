@@ -1303,6 +1303,45 @@ def render_module_margin(d):
 </section>"""
 
 
+def render_module_strategy_split(d):
+    """⑪ 策略分轨：趋势轨 / 反转轨独立展示，不合并。"""
+    sp = d.get("strategy_split") or {}
+    if not sp:
+        return ('<section class="section" id="sec-strategy"><h2>⑪ 策略分轨</h2>'
+                '<p style="color:#90a4ae;font-size:13px">快照不可用。</p></section>')
+    t = sp.get("trend") or {}
+    r = sp.get("reversal") or {}
+
+    def cand_rows(items):
+        return "".join(
+            f'<div style="font-size:11.5px;color:#334155;line-height:1.7">'
+            f'{html.escape(str(x.get("name") or x.get("code")))} '
+            f'<span style="color:#90a4ae">{html.escape(str(x.get("code")))}</span>'
+            f'</div>' for x in (items or [])[:5])
+
+    return f"""
+<section class="section" id="sec-strategy"><h2>⑪ 策略分轨
+  <span style="font-size:12px;color:#90a4ae;font-weight:400">趋势 / 反转各自独立 · 不自动合并</span></h2>
+<div class="flow-grid">
+  <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">📈 趋势轨（momentum+breakout）</div>
+    <span class="big-num">{html.escape(str(t.get("action") or "—"))}</span>
+    <div style="font-size:11.5px;color:#334155;margin-top:4px">状态 <b>{html.escape(str(t.get("state") or "—"))}</b>
+      · 建议暴露 <b>{t.get("exposure", 0):.0%}</b></div>
+    <div style="font-size:10.5px;color:#90a4ae;margin-top:4px">{html.escape(str(t.get("note") or ""))}</div>
+    <div style="margin-top:6px">{cand_rows(t.get("candidates")) or "—"}</div></div>
+  <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">🔁 反转轨（reversion / decision card）</div>
+    <span class="big-num">{html.escape(str(r.get("action") or "—"))}</span>
+    <div style="font-size:11.5px;color:#334155;margin-top:4px">regime <b>{html.escape(str(r.get("regime") or "—"))}</b>
+      · 仓位提示 <b>{html.escape(str(r.get("position_hint") or "—"))}</b></div>
+    <div style="font-size:10.5px;color:#90a4ae;margin-top:4px">{html.escape(str(r.get("note") or ""))}</div>
+    <div style="margin-top:6px">{cand_rows(r.get("candidates")) or "—"}</div></div>
+</div>
+<div class="kv" style="margin-top:10px;color:#90a4ae">
+  ⚠️ 两条轨道独立输出，系统不自动合并、不自动分配资金、不互相否决；
+  是否在反转信号出现时继续持有趋势仓，由你自行决定。</div>
+</section>"""
+
+
 def render_quick_nav():
     items = [
         ("总览", "sec-today"),
@@ -1310,7 +1349,7 @@ def render_quick_nav():
         ("③ 信号", "sec-signals"), ("④ V6", "sec-v6"),
         ("⑤ 政策", "sec-policy"), ("⑥ 情绪", "sec-emotion"),
         ("⑦ 浮盈保护", "sec-risk"), ("⑧ 量化活跃度", "sec-quant"),
-        ("⑨ 量化持仓", "sec-holdings"), ("⑩ 两融杠杆", "sec-margin"),
+        ("⑨ 量化持仓", "sec-holdings"), ("⑩ 两融杠杆", "sec-margin"), ("⑪ 策略分轨", "sec-strategy"),
         ("指标字典", "sec-glossary"),
     ]
     links = "".join(
@@ -1571,6 +1610,7 @@ def render(d, theme='quant', base='history/'):
 {render_module_quant_activity()}
 {render_module_quant_holdings()}
 {render_module_margin(d)}
+{render_module_strategy_split(d)}
 {render_archive(theme, base)}
 {render_glossary()}
 {render_methodology(d)}
