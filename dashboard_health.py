@@ -5,12 +5,19 @@
 2026-12-02/03 主力资金源断连，看板静默空了 2 天没人发现。本脚本把
 「刷新是否真的产出了当日数据」变成可推送的断言。
 
-判据（不猜未来，只看产物契约）：
+判据（不猜未来，只看产物契约；覆盖 ①-⑨ 全部模块）：
   1. quant_data.json 的 generated_at 必须是今天 → 否则刷新没跑/半途失败
-  2. flows.main_flow_series 最后一日必须 == 看板数据日 date，且非 stale
-  3. ETF 今日净申购不能为 None；深市当日应可用；沪市 T+1 在 final 阶段才要求
-  4. HTML 存在且包含关键段；verify_quant.py 无 error
-  5. Tushare 回退只作 info（说明东财断连），不判失败
+  2. ① ETF：今日净申购非空、历史≥15、覆盖≥90%、宽基数量/成交额；深市当日应可用
+  3. ① 主力：flows.main_flow_series 最后一日必须 == 看板数据日，且非 stale
+  4. ② 要闻：digest.date == 今天、条数/信源数
+  5. ③ 信号：3 条、triggered_count 一致、incomplete 不得触发
+  6. ④ V6：schema/关键段/新鲜度（morning 判 generated_at==今天）
+  7. ⑤ 政策：trade_date == 看板数据日（节假日不误报）、关键字段
+  8. ⑥⑦：V6 emotion / risk_guard 存在与 stale_days
+  9. ⑧ 量化活跃度：generated_at/asof/market.score/history
+ 10. ⑨ 量化持仓：季度过期、基金覆盖率<80%
+ 11. HTML 9 个 section 齐全 + verify_quant.py 无 error
+ 12. Tushare 回退只作 info（说明东财断连），不判失败
 
 阶段：
   evening  18:30 刷新后：沪市缺失属正常（T+1），不报警
@@ -26,6 +33,7 @@
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import subprocess
@@ -35,6 +43,11 @@ from datetime import date, datetime
 DASH = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(DASH, "quant_data.json")
 HTML = os.path.join(DASH, "dashboard_investment.html")
+V6_DIR = os.path.expanduser(
+    "~/projects/trend-trading-system/reports/v6_daily")
+POLICY = os.path.join(DASH, "policy", "latest.json")
+ACTIVITY = os.path.join(DASH, "cache", "quant_activity.json")
+HOLDINGS = os.path.join(DASH, "cache", "quant_holdings.json")
 PY = sys.executable
 URL = "https://stranger971020.github.io/hermes-dashboard/dashboard_investment.html"
 
@@ -48,6 +61,170 @@ def _load(path, default=None):
             return json.load(fh)
     except Exception:  # noqa: BLE001
         return default
+
+
+def _as_date(s):
+    """接受 20261203 / 2026-12-03 / ISO datetime → date。"""
+    s = str(s or "").strip()
+    if not s:
+        return None
+    for fmt, n in (("%Y%m%d", 8), ("%Y-%m-%d", 10)):
+        try:
+            return datetime.strptime(s[:n], fmt).date()
+        except ValueError:
+            continue
+    try:
+        return datetime.fromisoformat(s).date()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _age_days(s, today: date | None = None):
+    d = _as_date(s)
+    return None if d is None else ((today or date.today()) - d).days
+
+
+def check_news(d, crit, warn):
+    n = d.get("news_digest") or {}
+    nd = n.get("date")
+    today = date.today()
+    if _as_date(nd) != today:
+        crit.append(f"要闻 digest 不是今天：{nd or '—'}（08:30 新闻管道可能失败）")
+    if len(n.get("items") or []) < 3:
+        warn.append(f"要闻条数过少：{len(n.get('items') or [])}")
+    if len(n.get("source_files") or []) < 4:
+        warn.append(f"要闻信源覆盖不足：{len(n.get('source_files') or [])} 个主题")
+
+
+def check_v6(phase, crit, warn):
+    files = sorted(glob.glob(os.path.join(V6_DIR, "v6_daily_*.json")))
+    if not files:
+        crit.append("V6 摘要不存在（02:45 管道可能未产出）")
+        return
+    s = _load(files[-1]) or {}
+    if s.get("schema") != 1:
+        crit.append(f"V6 摘要 schema 异常：{s.get('schema')}")
+    td = s.get("trading_date")
+    if phase == "morning":
+        # V6 在交易日 02:45 生成「上一交易日」的报告；判据是今天有没有跑管道，
+        # 不是 trading_date==今天（那要等次日 02:45）。
+        if _as_date(s.get("generated_at")) != date.today():
+            crit.append(f"09:45 最新 V6 不是今天生成：generated_at={s.get('generated_at')}"
+                        f"（02:45 管道可能失败）")
+    else:
+        age = _age_days(td)
+        if age is not None and age > 5:
+            crit.append(f"V6 摘要过期：trading_date={td}（{age} 天前）")
+        elif age is not None and age > 3:
+            warn.append(f"V6 摘要偏旧：{td}（{age} 天前）")
+    for k in ("temperature", "position", "index_risk", "national_team"):
+        if not s.get(k):
+            crit.append(f"V6 缺关键段：{k}")
+    if not s.get("emotion"):
+        warn.append("V6 缺情绪段（⑥ 将显示不可用）")
+    rg = s.get("risk_guard")
+    if not isinstance(rg, dict) or not rg:
+        warn.append("V6 缺 risk_guard（⑦ 回退 risk_state.json）")
+    else:
+        if rg.get("stale_days", 0) and int(rg.get("stale_days") or 0) > 1:
+            warn.append(f"⑦ 浮盈保护数据滞后 {rg.get('stale_days')} 天")
+        if s.get("risk_guard_error"):
+            warn.append(f"⑦ risk_guard 报错：{str(s.get('risk_guard_error'))[:60]}")
+
+
+def check_policy(phase, D, crit, warn):
+    p = _load(POLICY)
+    if not isinstance(p, dict):
+        crit.append("政策摘要 policy/latest.json 缺失")
+        return
+    for k in ("effect_score", "band", "cap"):
+        if p.get(k) is None:
+            crit.append(f"政策摘要缺字段：{k}")
+    # 与看板数据日对齐：18:30 后 D=今天、政策 EOD 也是今天；09:45 时两者都还是昨天。
+    # 节假日 D=上一交易日，政策也停在那天 → 不误报。
+    if _as_date(p.get("trade_date_iso") or p.get("trade_date")) != _as_date(D):
+        crit.append(f"政策 EOD 未对齐看板数据日：trade_date={p.get('trade_date')}"
+                    f" ≠ {D}（generated_at={p.get('generated_at')}）")
+    cov = str(p.get("coverage") or "")
+    if cov and not cov.startswith("7/7"):
+        warn.append(f"政策直抓覆盖降级：{cov}")
+
+
+def check_activity(crit, warn):
+    a = _load(ACTIVITY)
+    if not isinstance(a, dict):
+        crit.append("量化活跃度 cache/quant_activity.json 缺失")
+        return
+    age = _age_days(a.get("generated_at"))
+    if age is None or age > 1:
+        crit.append(f"量化活跃度未刷新：generated_at={a.get('generated_at')}")
+    asof_age = _age_days(a.get("asof"))
+    if asof_age is not None and asof_age > 4:
+        warn.append(f"量化活跃度 asof={a.get('asof')}（{asof_age} 天前）")
+    m = a.get("market") or {}
+    if not isinstance(m.get("score"), (int, float)):
+        crit.append("量化活跃度缺 market.score")
+    if len(a.get("history") or []) < 20:
+        warn.append(f"量化活跃度历史过短：{len(a.get('history') or [])}")
+
+
+def check_holdings(crit, warn):
+    h = _load(HOLDINGS)
+    if not isinstance(h, dict):
+        warn.append("量化持仓 cache/quant_holdings.json 缺失（季度数据，非每日）")
+        return
+    cov = h.get("coverage") or {}
+    base, ok = cov.get("n_funds_base"), cov.get("n_funds_ok")
+    if base and ok is not None and ok / base < 0.8:
+        warn.append(f"量化持仓基金覆盖不足：{ok}/{base}（<80%，页面应显示警告）")
+    age = _age_days(h.get("quarter_end"))
+    if age is not None and age > 200:
+        crit.append(f"量化持仓过期：quarter_end={h.get('quarter_end')}（{age} 天前）")
+    if not h.get("top_stocks_by_value"):
+        warn.append("量化持仓无 top_stocks")
+
+
+def check_signals(d, crit, warn):
+    sig = d.get("signals") or {}
+    rows = sig.get("signals") or []
+    if len(rows) != 3:
+        crit.append(f"③ 信号数量异常：{len(rows)}（期望 3）")
+    if int(sig.get("triggered_count") or 0) != sum(
+            1 for x in rows if x.get("triggered")):
+        crit.append("③ triggered_count 与明细不一致")
+    for x in rows:
+        if x.get("triggered") and x.get("data_incomplete"):
+            crit.append(f"③ 数据不完整却触发：{x.get('name')}")
+        if (not x.get("data_incomplete") and x.get("current") is None
+                and "北向" not in str(x.get("name"))):
+            warn.append(f"③ 信号无当前值：{x.get('name')}")
+
+
+def check_etf_extra(d, crit, warn):
+    e = d.get("etf") or {}
+    if len(e.get("netbuy_series") or []) < 15:
+        warn.append(f"① ETF 净申购历史过短：{len(e.get('netbuy_series') or [])}")
+    if (e.get("netbuy_coverage_pct") or 0) < 90:
+        warn.append(f"① ETF 份额覆盖偏低：{e.get('netbuy_coverage_pct')}%")
+    if (e.get("broad_count") or 0) < 50:
+        warn.append(f"① 宽基 ETF 数量异常：{e.get('broad_count')}")
+    if not (e.get("broad_today_yi") or 0):
+        warn.append("① 宽基 ETF 今日成交额缺失")
+
+
+def check_html_sections(crit):
+    if not os.path.exists(HTML):
+        return
+    try:
+        body = open(HTML, encoding="utf-8").read()
+    except Exception as e:  # noqa: BLE001
+        crit.append(f"HTML 读取失败: {e}")
+        return
+    for sec in ("sec-national", "sec-news", "sec-signals", "sec-v6",
+                "sec-policy", "sec-emotion", "sec-risk", "sec-quant",
+                "sec-holdings"):
+        if f'id="{sec}"' not in body:
+            crit.append(f"HTML 缺 {sec} 段（渲染不完整）")
 
 
 def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]:
@@ -96,7 +273,11 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
         msg = "ETF 净申购：缺深市（深交所当日快照，正常应可用）"
         (crit if phase in ("final", "morning") else warn).append(msg)
     if "沪市" in missing and phase == "morning":
-        crit.append("ETF 净申购：09:45 仍缺沪市 T+1 份额（22:17/09:17 两次抓取可能都失败）")
+        # 只有真正的 09:45 复核窗口才要求沪市（22:17 初抓可能早于官方 23:00 发布）；
+        # 其他时间手动跑 morning 不对沪市下结论。
+        if 8 <= datetime.now().hour < 12:
+            crit.append("ETF 净申购：09:45 仍缺沪市 T+1 份额"
+                        "（22:17/09:17 两次抓取可能都失败）")
 
     if not os.path.exists(HTML):
         crit.append("dashboard_investment.html 不存在")
@@ -116,6 +297,16 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     if r.returncode:
         tail = (r.stdout or r.stderr or "").strip().splitlines()
         crit.append("verify_quant 未通过" + (f"：{tail[-1][:80]}" if tail else ""))
+
+    # ── 其余各段（①-⑨ 产出时点不同，逐段看自己的新鲜度契约）──
+    check_etf_extra(d, crit, warn)
+    check_signals(d, crit, warn)
+    check_news(d, crit, warn)
+    check_v6(phase, crit, warn)
+    check_policy(phase, D, crit, warn)
+    check_activity(crit, warn)
+    check_holdings(crit, warn)
+    check_html_sections(crit)
     return crit, warn, info
 
 
