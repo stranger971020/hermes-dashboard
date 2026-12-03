@@ -840,11 +840,11 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
     if pct250 is not None and pct250 <= 10 and z is not None and z >= 2:
         level_state = "低位快速再杠杆"
         warning = ("低位快速再杠杆：中期处低位（20日反弹概率高），"
-                   "但5日加速（短期回撤概率抬升）")
+                   "5日加速（短期回撤风险需观察，样本外未证实）")
     elif pct250 is not None and pct250 <= 10:
         level_state, warning = "低位（过冷）", "过冷：杠杆余额处于低位，未来20日反弹概率高于基准"
     elif z is not None and z >= 2:
-        level_state, warning = "加速（过热警戒）", "过热警戒：5日杠杆加速，短期回撤概率抬升"
+        level_state, warning = "加速（观察）", "加速（观察）：5日杠杆快速上升，短期回撤风险需观察"
     elif z is not None and z <= -2:
         level_state, warning = "快速去杠杆", "去杠杆：波动放大，方向不确定"
     elif pct250 is not None and pct250 >= 90:

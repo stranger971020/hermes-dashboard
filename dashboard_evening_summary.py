@@ -216,7 +216,7 @@ def build() -> tuple[str, str | None]:
     cw = d.get("crowding") or {}
     if cw.get("status"):
         lines.append(
-            f"　资金拥挤度：{cw.get('status')}（两融5 {cw.get('margin5', 0):+.2f}% · "
+            f"　资金同向流入（观察）：{cw.get('status')}（两融5 {cw.get('margin5', 0):+.2f}% · "
             f"ETF5 {cw.get('etf5_yi', 0):+.0f}亿 · 主力5 {(cw.get('main5_yi') or 0):+.0f}亿）")
     mg = d.get("margin") or {}
     ml = mg.get("latest") or {}

@@ -1234,10 +1234,10 @@ def render_module_margin(d):
     crowd = d.get("crowding") or {}
     crowd_html = ""
     if crowd.get("status"):
-        _cc = "#b45309" if crowd.get("crowded") else "#475569"
+        _cc = "#b45309" if crowd.get("watch") else "#475569"
         crowd_html = (f'<div style="margin-top:12px;padding:10px 12px;border-left:3px solid {_cc};'
                       f'background:#fff7ed;font-size:11.5px;color:#334155">'
-                      f'🚦 资金拥挤度：<b>{html.escape(str(crowd.get("status")))}</b>'
+                      f'🚦 资金同向流入（观察）：<b>{html.escape(str(crowd.get("status")))}</b>'
                       f'（两融5 {crowd.get("margin5", 0):+.2f}% · '
                       f'ETF5 {crowd.get("etf5_yi", 0):+.0f}亿 · '
                       f'主力5 {(crowd.get("main5_yi") or 0):+.0f}亿）'
