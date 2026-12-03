@@ -23,8 +23,11 @@
   evening  18:30 刷新后：沪市缺失属正常（T+1），不报警
   backfill 21:30 补抓后：主力仍缺 → 报警
   final    23:30 终检：主力/深市/刷新时间/渲染 → 报警（沪市此时可能尚未发布）
-  morning  09:45 次日复核后：沪市 T+1 仍缺 → 报警
+  preopen  08:50 开盘前：V6 02:45 / 要闻 08:30 是否产出（这两项过了点就没有自动重试）
+  morning  09:25 盘前复核（09:17 T+1 后）：沪市/主力仍缺 → 必须人工在开盘前处理
   crash    刷新脚本异常退出（由 shell trap 调用）
+
+每条问题会标注「预计哪次刷新可自愈」或「需人工」；09:25 仍红的按人工处理。
 
 用法：
   python3 dashboard_health.py --phase evening --notify
@@ -105,11 +108,11 @@ def check_v6(phase, crit, warn):
     if s.get("schema") != 1:
         crit.append(f"V6 摘要 schema 异常：{s.get('schema')}")
     td = s.get("trading_date")
-    if phase == "morning":
+    if phase in ("morning", "preopen"):
         # V6 在交易日 02:45 生成「上一交易日」的报告；判据是今天有没有跑管道，
         # 不是 trading_date==今天（那要等次日 02:45）。
         if _as_date(s.get("generated_at")) != date.today():
-            crit.append(f"09:45 最新 V6 不是今天生成：generated_at={s.get('generated_at')}"
+            crit.append(f"最新 V6 不是今天生成：generated_at={s.get('generated_at')}"
                         f"（02:45 管道可能失败）")
     else:
         age = _age_days(td)
@@ -140,7 +143,7 @@ def check_policy(phase, D, crit, warn):
     for k in ("effect_score", "band", "cap"):
         if p.get(k) is None:
             crit.append(f"政策摘要缺字段：{k}")
-    # 与看板数据日对齐：18:30 后 D=今天、政策 EOD 也是今天；09:45 时两者都还是昨天。
+    # 与看板数据日对齐：18:30 后 D=今天、政策 EOD 也是今天；盘前时两者都还是昨天。
     # 节假日 D=上一交易日，政策也停在那天 → 不误报。
     if _as_date(p.get("trade_date_iso") or p.get("trade_date")) != _as_date(D):
         crit.append(f"政策 EOD 未对齐看板数据日：trade_date={p.get('trade_date')}"
@@ -232,6 +235,8 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     crit: list[str] = []
     warn: list[str] = []
     info: list[str] = []
+    # 08:50 时这些项还有 09:17 T+1 刷新可以救 → 降级为提示；09:25 仍未好才升级。
+    sev = warn if phase == "preopen" else crit
 
     if phase == "crash" or error:
         crit.append(f"刷新链异常退出：{error or '未知错误'}")
@@ -245,18 +250,18 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     D = d.get("date")
 
     gen = str(d.get("generated_at") or "")
-    if phase != "morning" and not gen.startswith(today):
+    if phase not in ("morning", "preopen") and not gen.startswith(today):
         crit.append(f"看板未刷新：generated_at={gen or '—'}（今天 {today}）")
 
     flows = d.get("flows") or {}
     rows = flows.get("main_flow_series") or []
     last = rows[-1] if rows else {}
     if not rows:
-        crit.append("主力净流入：序列为空（东财+回退+缓存全部失败）")
+        sev.append("主力净流入：序列为空（东财+回退+缓存全部失败）")
     elif last.get("date") != D:
-        crit.append(f"主力净流入：最后一日 {last.get('date')} ≠ 看板数据日 {D}")
+        sev.append(f"主力净流入：最后一日 {last.get('date')} ≠ 看板数据日 {D}")
     elif flows.get("main_flow_stale"):
-        crit.append(f"主力净流入：{D} 为 stale 缓存，不是当日值")
+        sev.append(f"主力净流入：{D} 为 stale 缓存，不是当日值")
     elif len(rows) < 10:
         warn.append(f"主力净流入：历史仅 {len(rows)} 日，分位/信号参考性不足")
     if flows.get("main_flow_fallback") == "tushare":
@@ -267,28 +272,28 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
 
     etf = d.get("etf") or {}
     if etf.get("netbuy_today_yi") is None:
-        crit.append("ETF 净申购：今日值缺失")
+        sev.append("ETF 净申购：今日值缺失")
     missing = etf.get("netbuy_today_missing") or []
     if "深市" in missing:
         msg = "ETF 净申购：缺深市（深交所当日快照，正常应可用）"
         (crit if phase in ("final", "morning") else warn).append(msg)
     if "沪市" in missing and phase == "morning":
-        # 只有真正的 09:45 复核窗口才要求沪市（22:17 初抓可能早于官方 23:00 发布）；
+        # 只有真正的 09:25 盘前复核才要求沪市（22:17 初抓可能早于官方 23:00 发布）；
         # 其他时间手动跑 morning 不对沪市下结论。
         if 8 <= datetime.now().hour < 12:
-            crit.append("ETF 净申购：09:45 仍缺沪市 T+1 份额"
+            crit.append("ETF 净申购：09:25 仍缺沪市 T+1 份额"
                         "（22:17/09:17 两次抓取可能都失败）")
 
     if not os.path.exists(HTML):
-        crit.append("dashboard_investment.html 不存在")
+        sev.append("dashboard_investment.html 不存在")
     else:
         try:
             size = os.path.getsize(HTML)
             if size < 30000:
-                crit.append(f"dashboard_investment.html 过小（{size} bytes）")
+                sev.append(f"dashboard_investment.html 过小（{size} bytes）")
             body = open(HTML, encoding="utf-8").read()
             if "主力净流入" not in body or 'id="sec-national"' not in body:
-                crit.append("HTML 缺①段/主力净流入表头（渲染不完整）")
+                sev.append("HTML 缺①段/主力净流入表头（渲染不完整）")
         except Exception as e:  # noqa: BLE001
             warn.append(f"HTML 读取失败: {e}")
 
@@ -296,7 +301,7 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
                        cwd=DASH, capture_output=True, text=True)
     if r.returncode:
         tail = (r.stdout or r.stderr or "").strip().splitlines()
-        crit.append("verify_quant 未通过" + (f"：{tail[-1][:80]}" if tail else ""))
+        sev.append("verify_quant 未通过" + (f"：{tail[-1][:80]}" if tail else ""))
 
     # ── 其余各段（①-⑨ 产出时点不同，逐段看自己的新鲜度契约）──
     check_etf_extra(d, crit, warn)
@@ -306,22 +311,86 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     check_policy(phase, D, crit, warn)
     check_activity(crit, warn)
     check_holdings(crit, warn)
-    check_html_sections(crit)
+    check_html_sections(sev)
     return crit, warn, info
+
+
+def _action_for(text: str, phase: str) -> str:
+    """按历史修复路径判断：这次刷新之后，还大概率会被哪次自动刷新修好。
+
+    依据（2026-11/12 实测）：
+      · 东财主力流 18:30 断连 → 21:30 补抓常恢复；Tushare 回退兜底。
+      · 深市 ETF 份额 22:17 抓取；沪市 T+1 22:17 常未发布，09:17 复核补齐。
+      · HTML/verify 失败 → 22:17 T+1 publish 会重渲染（若有份额变化）。
+      · V6 当日缺失 → 次日 02:45 管道；过了 02:45 只能人工。
+      · 要闻 08:30、政策 17:30、活跃度 18:30、持仓季度 —— 当天都没有第二次自动重试。
+    """
+    if phase == "morning":
+        return "需人工：已过 09:17 复核，必须在开盘前处理"
+    if "ETF 净申购：今日值缺失" in text:
+        if phase in ("evening", "backfill"):
+            return "预计 22:17 T+1 抓取可自愈；09:25 前复查"
+        if phase in ("final", "preopen"):
+            return "预计 09:17 T+1 复核可自愈；09:25 复查"
+        return "需人工：已过 09:17，开盘前补抓"
+    if "主力净流入" in text:
+        if phase == "evening":
+            return "预计 21:30 补抓可自愈（Tushare 回退）；09:25 前复查"
+        if "stale" in text:
+            # 行存在、只是用了缓存 → 09:17 复核可修订
+            return "预计 09:17 复核可修订；09:25 复查"
+        # 缺整行：morning_recheck_flows 只比对已有行，不会补缺失行
+        return ("需人工：09:17 不会补缺失行，开盘前重跑 "
+                "backfill_quant_flow.py / collect_quant_ratio.py")
+    if "缺深市" in text:
+        if phase in ("evening", "backfill"):
+            return "预计 22:17 T+1 抓取可自愈；09:25 前复查"
+        if phase in ("final", "preopen"):
+            return "预计 09:17 复核可自愈；09:25 复查"
+        return "预计 09:17 复核可自愈"
+    if "HTML" in text or "渲染" in text or "verify_quant" in text:
+        if phase in ("evening", "backfill"):
+            return "预计 22:17 重渲染可自愈；09:25 前复查"
+        if phase in ("final", "preopen"):
+            return "预计 09:17 发布时重渲染；09:25 复查"
+    if "V6" in text:
+        if phase == "preopen":
+            return "需人工：02:45 已过，开盘前重跑 V6 管道"
+        return "预计次日 02:45 管道可自愈；08:50 复查"
+    if "要闻" in text:
+        return "需人工：无同日自动重试（手动跑 news_daily.sh）"
+    if "政策" in text:
+        return "需人工：下次 EOD 是明日 17:30（手动跑 policy eod）"
+    if "量化活跃度" in text:
+        return "需人工：下次 18:30 才刷新（手动跑 collect_quant_activity.py）"
+    if "量化持仓" in text:
+        return "需人工：季度数据（collect_quant_holdings.py --force）"
+    if "信号" in text:
+        return "需人工：信号契约/代码问题"
+    if "刷新" in text:
+        return "需人工：重跑 run_quant_ratio.sh 并查日志"
+    return "需人工确认"
 
 
 def build_message(crit, warn, info, phase) -> str:
     if not (crit or warn or info):
         return ""
     phase_label = {"evening": "18:30 刷新", "backfill": "21:30 补抓",
-                   "final": "23:30 终检", "morning": "09:45 复核",
+                   "final": "23:30 终检", "preopen": "08:50 开盘前",
+                   "morning": "09:25 盘前复核",
                    "crash": "刷新异常"}.get(phase, phase)
     icon = "🚨" if crit else ("⚠️" if warn else "ℹ️")
     lines = [f"{icon} <b>投资看板自检</b> | {phase_label}"]
+    auto = sum(1 for x in crit if _action_for(x, phase).startswith("预计"))
+    manual = len(crit) - auto
+    if crit:
+        lines.append(f"可自愈 {auto} 项 · 需人工 {manual} 项")
     for x in crit:
         lines.append(f"❌ {x}")
+        lines.append(f"　↳ {_action_for(x, phase)}")
     for x in warn:
         lines.append(f"⚠️ {x}")
+        lines.append(f"　↳ {_action_for(x, phase)}")
     for x in info:
         lines.append(f"ℹ️ {x}")
     lines.append(f'<a href="{URL}">查看看板</a>')
@@ -331,7 +400,8 @@ def build_message(crit, warn, info, phase) -> str:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--phase", default="evening",
-                    choices=("evening", "backfill", "final", "morning", "crash"))
+                    choices=("evening", "backfill", "final", "preopen",
+                             "morning", "crash"))
     ap.add_argument("--error", default="")
     ap.add_argument("--notify", action="store_true")
     ap.add_argument("--force", action="store_true",
@@ -346,9 +416,12 @@ def main(argv=None) -> int:
         # 出现新问题（signature 变化）才再发。
         import hashlib
         D = (_load(DATA) or {}).get("date") or date.today().isoformat()
-        sig = hashlib.sha1(
-            ("|".join(sorted(crit + warn)) or "|".join(info)).encode()
-        ).hexdigest()[:12]
+        basis = "|".join(sorted(crit + warn))
+        if basis:
+            basis += "||" + "|".join(_action_for(x, phase) for x in crit + warn)
+        else:
+            basis = "|".join(info)
+        sig = hashlib.sha1(basis.encode()).hexdigest()[:12]
         level = "crit" if crit else ("warn" if warn else "info")
         state_path = os.path.expanduser(
             "~/.hermes/state/dashboard_health_notice.json")
