@@ -204,6 +204,15 @@ def build() -> tuple[str, str | None]:
     else:
         lines.append("　全宽基ETF净申购（背景）：—"
                      + (f"（缺{'、'.join(missing)}，待 22:17 刷新）" if missing else ""))
+    # 全市场主力净流入：东财优先，断连时用 Tushare 同口径聚合（大单+超大单）
+    flows = d.get("flows") or {}
+    mfs = flows.get("main_flow_series") or []
+    last_mf = mfs[-1] if mfs else {}
+    mf_today = (last_mf.get("net_yi") if last_mf.get("date") == D
+                and not flows.get("main_flow_stale") else None)
+    if mf_today is not None:
+        src = "Tushare 聚合" if flows.get("main_flow_fallback") else "东财"
+        lines.append(f"　全市场主力净流入：{mf_today:+.2f}亿（{src}）")
     inc = [s.get("name") for s in signals.get("signals", [])
            if s.get("data_incomplete") and "主力" in str(s.get("name", ""))]
     if inc:
