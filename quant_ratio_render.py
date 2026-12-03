@@ -1219,11 +1219,16 @@ def render_module_margin(d):
         f'<td class="num">{x["total_yi"]:.1f}</td></tr>'
         for x in reversed(series[-10:]))
     inds = m.get("industries") or []
+    def _pp2(v):
+        return f"{v:+.2f}%" if isinstance(v, (int, float)) else "—"
     ind_rows = "".join(
         f'<tr><td>{html.escape(str(x.get("name")))}</td>'
         f'<td class="num">{x.get("latest_yi", 0):.0f}</td>'
         f'<td class="num {"up" if (x.get("chg_5d_pct") or 0) >= 0 else "down"}">'
-        f'{x.get("chg_5d_pct", 0):+.2f}%</td>'
+        f'{_pp2(x.get("chg_5d_pct"))}</td>'
+        f'<td class="num {"up" if (x.get("price_chg_5d_pct") or 0) >= 0 else "down"}">'
+        f'{_pp2(x.get("price_chg_5d_pct"))}</td>'
+        f'<td>{html.escape(str(x.get("quadrant") or "—"))}</td>'
         f'<td class="num">{x.get("n_stocks", 0)}</td></tr>'
         for x in (inds[:5] + inds[-5:] if len(inds) > 10 else inds))
     ind_html = ""
@@ -1231,10 +1236,10 @@ def render_module_margin(d):
         ind_html = f"""
 <h3 style="margin-top:16px">行业杠杆流向（申万一级 · 融资余额5日变化，前5/后5）</h3>
 <div class="table-scroll"><table><thead><tr><th>行业</th><th class="num">融资余额(亿)</th>
-<th class="num">5日变化</th><th class="num">样本</th></tr></thead>
+<th class="num">融资5日</th><th class="num">价格5日</th><th>象限</th><th class="num">样本</th></tr></thead>
 <tbody>{ind_rows}</tbody></table></div>
 <div style="font-size:10.5px;color:#bbb;margin-top:4px">
-  上行/下行各取前 5；5 日窗口短、行业样本差异大，只作「杠杆资金在往哪去」的观察，不是买卖信号。</div>"""
+  按融资 5 日变化取前/后 5；象限=融资5日 × 行业指数5日（共振加杠杆/杠杆逆势/去杠杆上涨/恐慌去化）。5 日窗口短、样本差异大，只作观察，不是买卖信号。</div>"""
     return head + f"""
 <div class="flow-grid">
   <div class="flow-box primary"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">两融合计（融资+融券）</div>

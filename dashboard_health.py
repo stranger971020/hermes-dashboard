@@ -88,7 +88,7 @@ def _age_days(s, today: date | None = None):
     return None if d is None else ((today or date.today()) - d).days
 
 
-def check_margin(d, D, crit, warn):
+def check_margin(d, D, phase, crit, warn):
     """⑩ 两融：asof 不应落后看板数据日太多；序列/合计必须可读。"""
     m = d.get("margin") or {}
     series = m.get("series") or []
@@ -96,7 +96,14 @@ def check_margin(d, D, crit, warn):
         warn.append("⑩ 两融数据不可用（margin_cache 无完整交易日）")
         return
     age = _age_days(m.get("asof"))
-    if age is None or age > 4:
+    if phase == "morning" and m.get("asof") != D:
+        # 严格不降级：T+1 早间刷新后，两融 asof 必须等于看板数据日
+        crit.append(f"⑩ 两融未刷新到 {D}：asof={m.get('asof')}"
+                    "（禁止用旧值冒充当日，检查 refresh_margin.py 08:05/08:35/09:05）")
+    elif phase == "preopen" and m.get("asof") != D:
+        warn.append(f"⑩ 两融尚未就绪：asof={m.get('asof')} ≠ {D}"
+                    "（08:35/09:05 再试，不会降级）")
+    elif age is None or age > 4:
         warn.append(f"⑩ 两融数据偏旧：asof={m.get('asof')}（{age} 天前）")
     if len(series) < 10:
         warn.append(f"⑩ 两融历史过短：{len(series)} 日")
@@ -330,7 +337,7 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     check_policy(phase, D, crit, warn)
     check_activity(crit, warn)
     check_holdings(crit, warn)
-    check_margin(d, D, crit, warn)
+    check_margin(d, D, phase, crit, warn)
     check_html_sections(sev)
     return crit, warn, info
 
@@ -346,7 +353,11 @@ def _action_for(text: str, phase: str) -> str:
       · 要闻 08:30、政策 17:30、活跃度 18:30、持仓季度 —— 当天都没有第二次自动重试。
     """
     if "两融" in text:
-        return "预计次日 00:10 data_refresh 或 18:30 刷新可自愈；不是开盘阻塞项"
+        if phase == "morning":
+            return "需人工：09:05 前未就绪，开盘前手动跑 refresh_margin.py / 查源"
+        if phase == "preopen":
+            return "08:35/09:05 会再试；09:25 仍缺则人工"
+        return "预计 08:05/08:35/09:05 的 T+1 刷新可自愈；不降级"
     if phase == "morning":
         return "需人工：已过 09:17 复核，必须在开盘前处理"
     if "ETF 净申购：今日值缺失" in text:

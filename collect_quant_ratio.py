@@ -776,7 +776,7 @@ def evaluate_signals(etf, flows):
 
 
 # ---------------- 主流程 ----------------
-def collect_margin(days: int = 66):
+def collect_margin(days: int = 66, do_fetch: bool = True):
     """两融（融资+融券）日频序列：读 margin_cache，并顺手回补最近缺口。
 
     2026-12-03 新增。T 日数据 T+1 早间才在 Tushare 可用；18:30 刷新时
@@ -787,12 +787,13 @@ def collect_margin(days: int = 66):
     import sqlite3
     db = os.path.expanduser(
         "~/projects/trend-trading-system/data_storage/sw_index_data.db")
-    try:
-        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
-        from analysis.margin_warning import fetch_today_margin
-        fetch_today_margin(days=10)
-    except Exception as e:  # noqa: BLE001
-        print(f"⚠️ 两融回补跳过: {type(e).__name__}: {str(e)[:80]}")
+    if do_fetch:
+        try:
+            sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+            from analysis.margin_warning import fetch_today_margin
+            fetch_today_margin(days=10)
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ 两融回补跳过: {type(e).__name__}: {str(e)[:80]}")
     try:
         conn = sqlite3.connect(db)
         rows = conn.execute(
@@ -848,16 +849,47 @@ def collect_margin(days: int = 66):
             if td in slot:
                 slot[td].append(rz or 0)
         conn.close()
+        # 行业指数 5 日涨跌（申万 L1），用于「杠杆 × 价格」四象限
+        name2code = {}
+        for info in mapping.values():
+            if info.get("l1_name") and info.get("l1_code"):
+                name2code[info["l1_name"]] = info["l1_code"]
+        px = {}
+        try:
+            conn2 = sqlite3.connect(db)
+            for code in set(name2code.values()):
+                closes = [r[0] for r in conn2.execute(
+                    "SELECT close FROM sw_index_daily WHERE ts_code=? "
+                    "AND trade_date<=? ORDER BY trade_date DESC LIMIT 6",
+                    (code, f"{d_now[:4]}-{d_now[4:6]}-{d_now[6:]}".replace("-", "")))]
+                if len(closes) >= 6 and closes[-1]:
+                    px[code] = (closes[0] / closes[-1] - 1) * 100
+            conn2.close()
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ 行业价格5日涨跌失败: {type(e).__name__}: {str(e)[:60]}")
         for name, v in agg.items():
             if len(v[d_now]) < 10:
                 continue
             cur_sum, prev_sum = sum(v[d_now]), sum(v[d_prev])
             if prev_sum <= 0:
                 continue
+            m_chg = round((cur_sum / prev_sum - 1) * 100, 2)
+            p_chg = px.get(name2code.get(name))
+            p_chg = round(p_chg, 2) if p_chg is not None else None
+            if p_chg is None or m_chg == 0:
+                quad = "—"
+            elif m_chg > 0 and p_chg > 0:
+                quad = "共振加杠杆"
+            elif m_chg > 0 and p_chg <= 0:
+                quad = "杠杆逆势"
+            elif m_chg <= 0 and p_chg > 0:
+                quad = "去杠杆上涨"
+            else:
+                quad = "恐慌去化"
             industries.append({
                 "name": name, "latest_yi": round(cur_sum / 1e8, 1),
-                "chg_5d_pct": round((cur_sum / prev_sum - 1) * 100, 2),
-                "n_stocks": len(v[d_now]),
+                "chg_5d_pct": m_chg, "price_chg_5d_pct": p_chg,
+                "quadrant": quad, "n_stocks": len(v[d_now]),
             })
         industries.sort(key=lambda x: -x["chg_5d_pct"])
     except Exception as e:  # noqa: BLE001
