@@ -213,6 +213,16 @@ def build() -> tuple[str, str | None]:
     if mf_today is not None:
         src = "Tushare 聚合" if flows.get("main_flow_fallback") else "东财"
         lines.append(f"　全市场主力净流入：{mf_today:+.2f}亿（{src}）")
+    mg = d.get("margin") or {}
+    ml = mg.get("latest") or {}
+    if ml.get("total_yi"):
+        _mc = mg.get("chg_5d_pct")
+        lines.append(
+            f"　两融余额：{ml['total_yi']:.0f}亿"
+            f"（融资{ml.get('rzye_yi', 0):.0f}+融券{ml.get('rqye_yi', 0):.0f}）"
+            f" · 5日{_mc:+.2f}% · asof {mg.get('asof', '—')}"
+            if isinstance(_mc, (int, float))
+            else f"　两融余额：{ml['total_yi']:.0f}亿 · asof {mg.get('asof', '—')}")
     inc = [s.get("name") for s in signals.get("signals", [])
            if s.get("data_incomplete") and "主力" in str(s.get("name", ""))]
     if inc:

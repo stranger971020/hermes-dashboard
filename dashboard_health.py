@@ -5,7 +5,7 @@
 2026-12-02/03 主力资金源断连，看板静默空了 2 天没人发现。本脚本把
 「刷新是否真的产出了当日数据」变成可推送的断言。
 
-判据（不猜未来，只看产物契约；覆盖 ①-⑨ 全部模块）：
+判据（不猜未来，只看产物契约；覆盖 ①-⑩ 全部模块）：
   1. quant_data.json 的 generated_at 必须是今天 → 否则刷新没跑/半途失败
   2. ① ETF：今日净申购非空、历史≥15、覆盖≥90%、宽基数量/成交额；深市当日应可用
   3. ① 主力：flows.main_flow_series 最后一日必须 == 看板数据日，且非 stale
@@ -16,8 +16,9 @@
   8. ⑥⑦：V6 emotion / risk_guard 存在与 stale_days
   9. ⑧ 量化活跃度：generated_at/asof/market.score/history
  10. ⑨ 量化持仓：季度过期、基金覆盖率<80%
- 11. HTML 9 个 section 齐全 + verify_quant.py 无 error
- 12. Tushare 回退只作 info（说明东财断连），不判失败
+ 11. ⑩ 两融：asof/序列/合计/行业汇总
+ 12. HTML 10 个 section 齐全 + verify_quant.py 无 error
+ 13. Tushare 回退只作 info（说明东财断连），不判失败
 
 阶段：
   evening  18:30 刷新后：沪市缺失属正常（T+1），不报警
@@ -85,6 +86,24 @@ def _as_date(s):
 def _age_days(s, today: date | None = None):
     d = _as_date(s)
     return None if d is None else ((today or date.today()) - d).days
+
+
+def check_margin(d, D, crit, warn):
+    """⑩ 两融：asof 不应落后看板数据日太多；序列/合计必须可读。"""
+    m = d.get("margin") or {}
+    series = m.get("series") or []
+    if not series:
+        warn.append("⑩ 两融数据不可用（margin_cache 无完整交易日）")
+        return
+    age = _age_days(m.get("asof"))
+    if age is None or age > 4:
+        warn.append(f"⑩ 两融数据偏旧：asof={m.get('asof')}（{age} 天前）")
+    if len(series) < 10:
+        warn.append(f"⑩ 两融历史过短：{len(series)} 日")
+    if not (m.get("latest") or {}).get("total_yi"):
+        warn.append("⑩ 两融合计余额为 0/缺失")
+    if not m.get("industries"):
+        warn.append("⑩ 行业杠杆汇总为空（行业映射或 margin_cache 缺数据）")
 
 
 def check_news(d, crit, warn):
@@ -225,7 +244,7 @@ def check_html_sections(crit):
         return
     for sec in ("sec-national", "sec-news", "sec-signals", "sec-v6",
                 "sec-policy", "sec-emotion", "sec-risk", "sec-quant",
-                "sec-holdings"):
+                "sec-holdings", "sec-margin"):
         if f'id="{sec}"' not in body:
             crit.append(f"HTML 缺 {sec} 段（渲染不完整）")
 
@@ -311,6 +330,7 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     check_policy(phase, D, crit, warn)
     check_activity(crit, warn)
     check_holdings(crit, warn)
+    check_margin(d, D, crit, warn)
     check_html_sections(sev)
     return crit, warn, info
 
@@ -325,6 +345,8 @@ def _action_for(text: str, phase: str) -> str:
       · V6 当日缺失 → 次日 02:45 管道；过了 02:45 只能人工。
       · 要闻 08:30、政策 17:30、活跃度 18:30、持仓季度 —— 当天都没有第二次自动重试。
     """
+    if "两融" in text:
+        return "预计次日 00:10 data_refresh 或 18:30 刷新可自愈；不是开盘阻塞项"
     if phase == "morning":
         return "需人工：已过 09:17 复核，必须在开盘前处理"
     if "ETF 净申购：今日值缺失" in text:

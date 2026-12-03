@@ -776,6 +776,108 @@ def evaluate_signals(etf, flows):
 
 
 # ---------------- 主流程 ----------------
+def collect_margin(days: int = 66):
+    """两融（融资+融券）日频序列：读 margin_cache，并顺手回补最近缺口。
+
+    2026-12-03 新增。T 日数据 T+1 早间才在 Tushare 可用；18:30 刷新时
+    若 data_refresh 00:10 没抓到 T-1，这里调用趋势系统的 fetch_today_margin
+    再试一次，让看板 asof 尽量贴近上一交易日而不是 T-2。
+    只统计行数 >=4000 的完整日，避免半截日把趋势算歪。
+    """
+    import sqlite3
+    db = os.path.expanduser(
+        "~/projects/trend-trading-system/data_storage/sw_index_data.db")
+    try:
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.margin_warning import fetch_today_margin
+        fetch_today_margin(days=10)
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 两融回补跳过: {type(e).__name__}: {str(e)[:80]}")
+    try:
+        conn = sqlite3.connect(db)
+        rows = conn.execute(
+            "SELECT trade_date, SUM(rzye), SUM(COALESCE(rqye,0)), COUNT(*) "
+            "FROM margin_cache GROUP BY trade_date HAVING COUNT(*)>=4000 "
+            "ORDER BY trade_date DESC LIMIT ?", (days,)).fetchall()
+        conn.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 两融读取失败: {e}")
+        return None
+    if len(rows) < 6:
+        return None
+    rows = list(reversed(rows))
+    series = [{"date": f"{d[:4]}-{d[4:6]}-{d[6:]}",
+               "rzye_yi": round(rz / 1e8, 1),
+               "rqye_yi": round(rq / 1e8, 1),
+               "total_yi": round((rz + rq) / 1e8, 1)}
+              for d, rz, rq, _ in rows]
+    last = series[-1]
+    tot = [x["total_yi"] for x in series]
+    chg5 = (tot[-1] / tot[-6] - 1) * 100 if len(tot) >= 6 else None
+    chg20 = (tot[-1] / tot[-21] - 1) * 100 if len(tot) >= 21 else None
+    hist = [(tot[i] / tot[i - 5] - 1) * 100 for i in range(5, len(tot) - 1)]
+    z = None
+    if len(hist) >= 20:
+        mu = sum(hist) / len(hist)
+        sd = (sum((x - mu) ** 2 for x in hist) / len(hist)) ** 0.5
+        z = round((chg5 - mu) / sd, 2) if sd else None
+    pct = None
+    if len(tot) >= 20:
+        base = tot[-61:-1] if len(tot) >= 61 else tot[:-1]
+        if base:
+            pct = round(sum(1 for x in base if x <= tot[-1]) / len(base) * 100)
+    regime = ("杠杆加速" if (z is not None and z >= 2)
+              else ("去杠杆压力" if (z is not None and z <= -2) else "平稳"))
+
+    # 行业杠杆流向：最近一日 vs 5 个交易日前，按申万一级汇总融资余额
+    industries = []
+    try:
+        from data.stock_industry_mapping import load_stock_industry_mapping
+        mapping = load_stock_industry_mapping()
+        d_now, d_prev = rows[-1][0], rows[-6][0]
+        conn = sqlite3.connect(db)
+        cur = conn.execute(
+            "SELECT trade_date, ts_code, rzye FROM margin_cache "
+            "WHERE trade_date IN (?,?)", (d_now, d_prev))
+        agg = {}
+        for td, code, rz in cur.fetchall():
+            name = (mapping.get(code) or {}).get("l1_name") or "未分类"
+            if name == "未分类":
+                continue
+            slot = agg.setdefault(name, {d_now: [], d_prev: []})
+            if td in slot:
+                slot[td].append(rz or 0)
+        conn.close()
+        for name, v in agg.items():
+            if len(v[d_now]) < 10:
+                continue
+            cur_sum, prev_sum = sum(v[d_now]), sum(v[d_prev])
+            if prev_sum <= 0:
+                continue
+            industries.append({
+                "name": name, "latest_yi": round(cur_sum / 1e8, 1),
+                "chg_5d_pct": round((cur_sum / prev_sum - 1) * 100, 2),
+                "n_stocks": len(v[d_now]),
+            })
+        industries.sort(key=lambda x: -x["chg_5d_pct"])
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 两融行业汇总失败: {type(e).__name__}: {str(e)[:80]}")
+
+    return {
+        "asof": last["date"],
+        "latest": last,
+        "series": series,
+        "industries": industries,
+        "chg_5d_pct": round(chg5, 2) if chg5 is not None else None,
+        "chg_20d_pct": round(chg20, 2) if chg20 is not None else None,
+        "chg_5d_z": z,
+        "pct_60d": pct,
+        "leverage_regime": regime,
+        "source": "Tushare margin_detail（融资 rzye + 融券 rqye；仅完整日 >=4000 只）",
+        "caveat": "T+1 发布；18:30 时 asof 通常为上一交易日。两融是杠杆情绪，不是方向信号。",
+    }
+
+
 def main():
     t0 = time.time()
     print("=== quant-ratio v5: 国家队资金 + 要闻 + 信号 ===\n")
@@ -795,6 +897,7 @@ def main():
     flows = collect_flows()
     etf = collect_etf(trading_dates, today_iso)
     news = collect_news_digest()
+    margin = collect_margin()
     signals = evaluate_signals(etf, flows)
 
     data = {
@@ -806,6 +909,7 @@ def main():
         'offline_modules': {'量化集中度': '2026-11-09 下线：换手率对未来20日收益/波动/回撤相关系数 -0.01~-0.06，无预测力'},
         'etf': etf,
         'flows': flows,
+        'margin': margin,
         'news_digest': news,
         'signals': signals,
     }

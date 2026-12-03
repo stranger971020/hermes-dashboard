@@ -1195,6 +1195,77 @@ def render_module_quant_holdings():
 </section>"""
 
 
+def render_module_margin(d):
+    """⑩ 两融杠杆（融资+融券）：余额、5/20 日趋势、最近 10 日明细。"""
+    def _pp(v):
+        return f"{v:+.2f}%" if isinstance(v, (int, float)) else "—"
+    m = d.get("margin") or {}
+    head = ('<section class="section" id="sec-margin"><h2>⑩ 两融杠杆 '
+            '<span style="font-size:12px;color:#90a4ae;font-weight:400">'
+            '融资+融券余额 · T+1 发布 · 杠杆情绪，不是方向信号</span>'
+            + _refresh_tag(m.get("asof")) + '</h2>')
+    series = m.get("series") or []
+    if not series:
+        return (head + '<p style="color:#90a4ae;font-size:13px">两融数据不可用：'
+                'margin_cache 无完整交易日（行数 &lt;4000 的日期已剔除）。</p></section>')
+    last = m.get("latest") or series[-1]
+    chg5, chg20 = m.get("chg_5d_pct"), m.get("chg_20d_pct")
+    c5 = 'up' if (chg5 or 0) > 0 else ('down' if (chg5 or 0) < 0 else 'flat')
+    c20 = 'up' if (chg20 or 0) > 0 else ('down' if (chg20 or 0) < 0 else 'flat')
+    rows = "".join(
+        f'<tr><td>{x["date"]}</td>'
+        f'<td class="num">{x["rzye_yi"]:.1f}</td>'
+        f'<td class="num">{x["rqye_yi"]:.1f}</td>'
+        f'<td class="num">{x["total_yi"]:.1f}</td></tr>'
+        for x in reversed(series[-10:]))
+    inds = m.get("industries") or []
+    ind_rows = "".join(
+        f'<tr><td>{html.escape(str(x.get("name")))}</td>'
+        f'<td class="num">{x.get("latest_yi", 0):.0f}</td>'
+        f'<td class="num {"up" if (x.get("chg_5d_pct") or 0) >= 0 else "down"}">'
+        f'{x.get("chg_5d_pct", 0):+.2f}%</td>'
+        f'<td class="num">{x.get("n_stocks", 0)}</td></tr>'
+        for x in (inds[:5] + inds[-5:] if len(inds) > 10 else inds))
+    ind_html = ""
+    if ind_rows:
+        ind_html = f"""
+<h3 style="margin-top:16px">行业杠杆流向（申万一级 · 融资余额5日变化，前5/后5）</h3>
+<div class="table-scroll"><table><thead><tr><th>行业</th><th class="num">融资余额(亿)</th>
+<th class="num">5日变化</th><th class="num">样本</th></tr></thead>
+<tbody>{ind_rows}</tbody></table></div>
+<div style="font-size:10.5px;color:#bbb;margin-top:4px">
+  上行/下行各取前 5；5 日窗口短、行业样本差异大，只作「杠杆资金在往哪去」的观察，不是买卖信号。</div>"""
+    return head + f"""
+<div class="flow-grid">
+  <div class="flow-box primary"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">两融合计（融资+融券）</div>
+    <span class="big-num">{last['total_yi']:.0f}<span style='font-size:13px;color:#90a4ae'>亿</span></span>
+    <br>{_sparkline(series, 'total_yi')}
+    <div style="font-size:10.5px;color:#bbb">asof {m.get('asof','—')} · 近 {len(series)} 个完整交易日</div></div>
+  <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">融资余额</div>
+    <span class="big-num">{last['rzye_yi']:.0f}<span style='font-size:13px;color:#90a4ae'>亿</span></span>
+    <div style="font-size:10.5px;color:#bbb">杠杆多头资金存量</div></div>
+  <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">融券余额</div>
+    <span class="big-num">{last['rqye_yi']:.0f}<span style='font-size:13px;color:#90a4ae'>亿</span></span>
+    <div style="font-size:10.5px;color:#bbb">做空/对冲存量（占比小）</div></div>
+  <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">趋势变化</div>
+    <div style="font-size:12px;color:#607d8b;margin-top:4px">5日 <span class="{c5}" style="font-size:17px;font-weight:700">{_pp(chg5)}</span></div>
+    <div style="font-size:12px;color:#607d8b;margin-top:6px">20日 <span class="{c20}" style="font-size:17px;font-weight:700">{_pp(chg20)}</span></div>
+    <div style="font-size:11px;color:#334155;margin-top:6px">杠杆状态：<b>{html.escape(str(m.get('leverage_regime') or '—'))}</b>
+      <span style="color:#90a4ae">(z={m.get('chg_5d_z', '—')}, 60日分位{m.get('pct_60d', '—')}%)</span></div>
+    <div style="font-size:10.5px;color:#bbb;margin-top:4px">余额变化 ≠ 净买入（含偿还）</div></div>
+</div>
+<div class="table-scroll"><table><thead><tr><th>日期</th><th class="num">融资(亿)</th>
+<th class="num">融券(亿)</th><th class="num">两融合计(亿)</th></tr></thead>
+<tbody>{rows}</tbody></table></div>
+{ind_html}
+<div class="kv" style="margin-top:10px;color:#90a4ae">
+  ⚠️ 两融是 T+1 数据（官方晚间/次日早间发布），18:30 的 asof 通常是上一交易日。
+  融资余额上升 = 杠杆资金加仓（风险偏好升，也可能是追高）；快速下降 = 去杠杆/被动平仓压力。
+  它适合做「环境/风险」维度，不适合单独当买卖信号。数据源 Tushare margin_detail，仅统计 ≥4000 只的完整日。
+</div>
+</section>"""
+
+
 def render_quick_nav():
     items = [
         ("总览", "sec-today"),
@@ -1202,7 +1273,8 @@ def render_quick_nav():
         ("③ 信号", "sec-signals"), ("④ V6", "sec-v6"),
         ("⑤ 政策", "sec-policy"), ("⑥ 情绪", "sec-emotion"),
         ("⑦ 浮盈保护", "sec-risk"), ("⑧ 量化活跃度", "sec-quant"),
-        ("⑨ 量化持仓", "sec-holdings"), ("指标字典", "sec-glossary"),
+        ("⑨ 量化持仓", "sec-holdings"), ("⑩ 两融杠杆", "sec-margin"),
+        ("指标字典", "sec-glossary"),
     ]
     links = "".join(
         f'<a href="#{i}" style="color:#1a73e8;text-decoration:none;padding:3px 9px;'
@@ -1448,7 +1520,7 @@ def render(d, theme='quant', base='history/'):
 <title>投资看板 · {d.get('date','')}</title>
 <style>{CSS}</style></head><body>
 <div class="container">
-<div class="header"><div><h1>📊 个人投资看板</h1><div class="meta">{d.get('date','')} · 页面渲染于 {d.get('generated_at','—')}（各段实际产出时间见标题行）· v9（九段：V6 / 浮盈保护 / 量化代理）</div></div>{badge}</div>
+<div class="header"><div><h1>📊 个人投资看板</h1><div class="meta">{d.get('date','')} · 页面渲染于 {d.get('generated_at','—')}（各段实际产出时间见标题行）· v10（十段：V6 / 浮盈保护 / 量化代理 / 两融杠杆）</div></div>{badge}</div>
 {render_nav()}
 {render_quick_nav()}
 {render_today_summary()}
@@ -1461,6 +1533,7 @@ def render(d, theme='quant', base='history/'):
 {render_module_risk()}
 {render_module_quant_activity()}
 {render_module_quant_holdings()}
+{render_module_margin(d)}
 {render_archive(theme, base)}
 {render_glossary()}
 {render_methodology(d)}
