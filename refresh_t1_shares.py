@@ -302,14 +302,17 @@ def save_sh_snapshot(D, shares):
 def morning_recheck(d, D, etf, entry, st, now):
     """08/09 点早间复核：交易所可能在次日开盘前修订上一交易日份额。
 
-    返回 (changed, verified)：
+    返回 (changed, verified, switched)：
       changed  = 有修订并已更新 entry（调用方负责 publish）
       verified = 深市快照确实取到并比对过。取不到 → False，调用方不应置 done
                  （宁可下一交易日重来，也不要把「没验成」记成「验过了」）。
+      switched = 变化超过一半时的 "diff/总数"（疑似已切新交易日）；
+                 不写回 22:17 值，但调用方应推送一条变化提示。
     安全闸：若变化只数超过一半，判为「快照已切到新交易日」，不当作修订。
     """
     changed = False
     verified = True
+    switched = None
     basis = (load_json(PRICE_BASIS, {}) or {}).get(D) or {}
     cache = load_json(SZ_CACHE, {})
     codes_sz = etf.get("sz_broad_codes") or list((cache.get(D) or {}).keys())
@@ -326,8 +329,10 @@ def morning_recheck(d, D, etf, entry, st, now):
         if snap:
             diff = sum(1 for c in set(base) | set(snap) if base.get(c) != snap.get(c))
             if diff > max(3, len(codes_sz) // 2):
+                switched = f"{diff}/{len(codes_sz)}"
+                etf["sz_switch_note"] = switched
                 print(f"[早间复核] 深市变化 {diff}/{len(codes_sz)} 只 → "
-                      f"疑似快照已切新交易日，不按修订处理")
+                      f"疑似快照已切新交易日，不按修订处理（发送变化提示）")
             elif diff:
                 px = basis.get("sz")
                 if not px:
@@ -367,7 +372,7 @@ def morning_recheck(d, D, etf, entry, st, now):
                         save_json(SH_CACHE, allc)
                         changed = True
                         print(f"[早间复核] 沪市修订 {diff}/{len(codes_sh)} 只 → sh={new_sh}亿")
-    return changed, verified
+    return changed, verified, switched
 
 
 def morning_recheck_flows(d, D, st, now):
@@ -506,8 +511,18 @@ def main():
         if sh_done and sz_final_before:
             old_vals = {"sh": entry.get("sh_yi"), "sz": entry.get("sz_yi"),
                         "net": entry.get("net_yi")}
-            etf_changed, verified = morning_recheck(d, D, etf, entry, st, now_dt)
+            etf_changed, verified, switched = morning_recheck(d, D, etf, entry, st, now_dt)
             flows_changed = morning_recheck_flows(d, D, st, now_dt)
+            if switched:
+                # 2026-12-03: 变化超过一半时仍让用户知道（不写回，避免把新一天当修订）。
+                try:
+                    P.push_notice(
+                        f"📊 ETF 份额 09:17 复核\n"
+                        f"深市快照变化 {switched} 只，疑似已切新交易日；"
+                        f"未按修订写回 22:17 值，请人工确认。",
+                        key=f"t1-switch|{D}")
+                except Exception as e:  # noqa: BLE001
+                    print(f"[早间复核] 切日提示发送失败: {e}")
             if etf_changed or flows_changed:
                 rc = publish(d, D, etf, entry, "T+1 次日复核")
                 if rc:
