@@ -795,18 +795,17 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
         except Exception as e:  # noqa: BLE001
             print(f"⚠️ 两融回补跳过: {type(e).__name__}: {str(e)[:80]}")
     try:
-        conn = sqlite3.connect(db)
-        rows = conn.execute(
-            "SELECT trade_date, SUM(rzye), SUM(COALESCE(rqye,0)), COUNT(*) "
-            "FROM margin_cache GROUP BY trade_date HAVING COUNT(*)>=4000 "
-            "ORDER BY trade_date DESC LIMIT ?", (days,)).fetchall()
-        conn.close()
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.margin_market_store import load_market
+        md = load_market(days=days)
+        rows = [(r.trade_date, r.rzye, r.rqye, 0) for r in md.itertuples()]
     except Exception as e:  # noqa: BLE001
         print(f"⚠️ 两融读取失败: {e}")
         return None
     if len(rows) < 6:
         return None
-    rows = list(reversed(rows))
+    # load_market 已按日期升序；保持升序
+    rows = list(rows)
     series = [{"date": f"{d[:4]}-{d[4:6]}-{d[6:]}",
                "rzye_yi": round(rz / 1e8, 1),
                "rqye_yi": round(rq / 1e8, 1),
@@ -838,7 +837,11 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
     # 2026-12-03 全历史(2015-2026)检验：
     #   余额250日分位<=10 → 未来20日 +2.5%、P(涨≥10%) 12.8% vs 基准 4.6%，三阶段稳定；
     #   5日变化 z>=2 → 短期回撤概率抬升（2020后明显，2015-19牛市段不成立）。
-    if pct250 is not None and pct250 <= 10:
+    if pct250 is not None and pct250 <= 10 and z is not None and z >= 2:
+        level_state = "低位快速再杠杆"
+        warning = ("低位快速再杠杆：中期处低位（20日反弹概率高），"
+                   "但5日加速（短期回撤概率抬升）")
+    elif pct250 is not None and pct250 <= 10:
         level_state, warning = "低位（过冷）", "过冷：杠杆余额处于低位，未来20日反弹概率高于基准"
     elif z is not None and z >= 2:
         level_state, warning = "加速（过热警戒）", "过热警戒：5日杠杆加速，短期回撤概率抬升"

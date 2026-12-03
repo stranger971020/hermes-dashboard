@@ -83,6 +83,32 @@ def main(argv=None) -> int:
         return 2
     print(f"✅ 两融已就绪: {date} {n_rows} 行")
 
+    # 把 T 日市场汇总写入 margin_market.csv（看板/V6 统一用交易所汇总口径）
+    try:
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.margin_market_store import upsert_day, upsert_from_db
+        done = False
+        try:
+            import tushare as ts
+            import config as _cfg
+            pro = ts.pro_api(_cfg.TUSHARE_TOKEN)
+            md = pro.margin(start_date=D, end_date=D)
+            if md is not None and len(md):
+                upsert_day(str(md.iloc[0]["trade_date"]),
+                           float(md["rzye"].sum()), float(md["rqye"].sum()),
+                           float(md["rzmre"].sum()), float(md["rzche"].sum()))
+                done = True
+        except Exception as e:  # noqa: BLE001
+            print(f"⚠️ 市场汇总 bulk 失败，回退逐股聚合: {type(e).__name__}: {str(e)[:60]}")
+        if not done:
+            conn = sqlite3.connect(DB)
+            try:
+                upsert_from_db(conn, D)
+            finally:
+                conn.close()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ margin_market.csv 更新失败: {type(e).__name__}: {str(e)[:80]}")
+
     margin = C.collect_margin(do_fetch=False)   # 读库/行业汇总，不再依赖网络
     if not margin or margin.get("asof") != D:
         print(f"fail: collect_margin asof={margin.get('asof') if margin else None} != {D}")
