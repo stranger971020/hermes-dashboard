@@ -228,8 +228,29 @@ def render_module1(d):
     net_today = etf.get('netbuy_today_yi')
     last = net[-1] if net else {}
     sh_today, sz_today = last.get('sh_yi'), last.get('sz_yi')
-    main_today = main_series[-1].get('net_yi') if main_series else None
-    main_map = {m['date']: m.get('net_yi') for m in main_series}
+    # 2026-12-03: 抓取失败时 main_flow_series 可能是缓存历史（stale）。
+    # 今日值/当日表格单元一律留空，只展示历史，不把旧值冒充今日。
+    today = d.get('date')
+    mf_stale = bool(flows.get('main_flow_stale'))
+    last_main = main_series[-1] if main_series else {}
+    main_today = (last_main.get('net_yi')
+                  if (last_main.get('date') == today and not mf_stale) else None)
+    main_map = {m['date']: (None if (mf_stale and m['date'] == today)
+                            else m.get('net_yi')) for m in main_series}
+    mf_err = flows.get('main_flow_error')
+    mf_fallback = flows.get('main_flow_fallback')
+    mf_note = ''
+    if mf_fallback:
+        _last = last_main.get('date') or '—'
+        mf_note = (f'<div style="font-size:10.5px;color:#b26a00;margin-top:4px">'
+                   f'⚠️ 东财源断连，已用 Tushare moneyflow 同口径聚合（大单+超大单）'
+                   f'{"" if not mf_stale else f"；今日仍缺失，历史至 {_last}"}</div>')
+    elif mf_err:
+        _last = last_main.get('date') or '—'
+        _cached = flows.get('main_flow_cached_at') or '—'
+        mf_note = (f'<div style="font-size:10.5px;color:#b26a00;margin-top:4px">'
+                   f'⚠️ 今日东财源断连（已双栈重试）；历史显示至 {_last}'
+                   f'（缓存于 {_cached}），今日留空</div>')
     tail = list(reversed(net[-10:]))
     net_color = 'up' if (net_today or 0) > 0 else ('down' if (net_today or 0) < 0 else 'flat')
 
@@ -267,8 +288,8 @@ def render_module1(d):
     {_inc_line}
     <div style="font-size:10.5px;color:#bbb">份额变化×价格 ≈ 申购赎回净额；正=申购（资金进场），负=赎回</div></div>
   <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">主力资金今日净流入（全市场）</div>
-    <span class="big-num {('up' if (main_today or 0) > 0 else 'down')}">{_fmt(main_today, '亿')}</span><br>{_sparkline(main_series, 'net_yi')}
-    <div style="font-size:10.5px;color:#bbb">东财「超大单+大单」净额</div></div>
+    <span class="big-num {('up' if (main_today or 0) > 0 else ('down' if (main_today or 0) < 0 else 'flat'))}">{_fmt(main_today, '亿')}</span><br>{_sparkline(main_series, 'net_yi')}
+    <div style="font-size:10.5px;color:#bbb">{('主力 = 超大单+大单净额（Tushare 聚合）' if mf_fallback else '东财「超大单+大单」净额')}</div>{mf_note}</div>
   <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">宽基ETF今日成交（{etf.get('broad_count','—')}只）</div>
     <span class="big-num">{_fmt(etf.get('broad_today_yi'), '亿')}</span>
     <div style="font-size:10.5px;color:#b26a00;margin-top:6px">⚠️ 含二级市场换手，<b>不等于</b>净申购</div></div>

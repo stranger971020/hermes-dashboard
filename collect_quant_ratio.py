@@ -31,6 +31,15 @@ v5.2 (2026-11-24) 真根因: IPv6 路径不可用
 - 兜底: `backfill_quant_flow.py` 晚间 21/22/23 点各补一次（已有数据则零成本退出），
   避免单次 18:30 撞上瞬时风控就整天无数据。
 
+v5.3 (2026-12-03) 双栈重试 + 历史兜底:
+- 12-01 起 IPv4 路径（101.42.128.173）反而空响应，v5.2 的全局 AF_INET 把唯一
+  可用的 IPv6 也排除了 → 12-02/12-03 18:30 与 21:30 全部失败。
+- 改为按请求依次尝试 系统默认（IPv6 优先）→ AF_INET，不再全局钉死单族。
+- 失败时复用 10 天内缓存**仅作历史展示**，标 main_flow_stale；今日值与信号仍判缺失。
+  原逻辑只在缓存末日==今天时复用，一次失败就让 21 行历史整列消失。
+- 新增 Tushare `moneyflow` 回退：大单+超大单净额聚合，与东财实测差 <2%（11-20~12-01），
+  东财整 host 空响应时仍能给出今日与 21 日历史；标注 main_flow_fallback='tushare'。
+
 数据源（全部 akshare 免费接口）:
 - 宽基ETF份额   fund_etf_scale_sse（沪市，按日）
 - ETF行情/价格  fund_etf_spot_em
@@ -50,20 +59,28 @@ import re
 import socket
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import akshare as ak
 
-# ── 强制 IPv4（2026-11-24 实测）──
-# push2his 的 AAAA（2409:8c1e:…/2408:870c:…）TLS 可握手但请求必被空响应；
-# getaddrinfo 返回 IPv6 在前 → requests/urllib3 默认先走 IPv6，表现为
-# RemoteDisconnected。curl -4 3/3 成功、curl -6 0/3；同 URL 换 IPv4 即恢复。
-# 全局 patch 会影响本进程所有 urllib3 请求（新浪/腾讯等 IPv4 也正常）。
+# ── DNS/地址族：按请求双栈尝试（2026-12-03 修正）──
+# 2026-11-24 曾全局强制 IPv4：当时 push2his 的 AAAA 路径 TLS 可握手但空响应。
+# 2026-12-01 起反过来：IPv4 101.42.128.173 空响应，IPv6 偶发可用；固定单族
+# 必然在某个时段全挂（12-02/12-03 主力列全空的直接原因）。改为每个请求依次
+# 尝试 系统默认（通常 IPv6 优先）→ IPv4，单族失败不再拖死全部。
 try:
     from urllib3.util import connection as _u3conn
-    _u3conn.allowed_gai_family = lambda: socket.AF_INET
+    _U3_DEFAULT_GAI = _u3conn.allowed_gai_family
 except Exception:  # noqa: BLE001
-    pass
+    _u3conn = None
+    _U3_DEFAULT_GAI = None
+
+
+def _set_gai_family(fam):
+    if _u3conn is None:
+        return
+    _u3conn.allowed_gai_family = (
+        _U3_DEFAULT_GAI if fam is None else (lambda: fam))
 
 DASHBOARD_PATH = "/Users/jren/projects/hermes-dashboard"
 HISTORY_DIR = os.path.join(DASHBOARD_PATH, "history")
@@ -430,20 +447,22 @@ def _fetch_market_fund_flow():
         "ut": "b2884a393a59ad64002292a3e90d46a5",
         "_": int(time.time() * 1000),
     }
-    sess = requests.Session()
-    sess.trust_env = False          # 直连：本地代理常挂，国内接口无需经代理
+    sess_headers = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"}
 
     if _em_down():
         raise RuntimeError("东财本轮已熔断（前序请求触发连接级风控），跳过以免加重封禁")
 
     last = None
-    for path in ("daykline", "kline"):
-        for attempt in range(1):   # 每路径只打 1 次：该端点对短时多请求很敏感
+    # 先系统默认（IPv6 优先），再显式 IPv4；每族内 daykline → kline 各 1 次。
+    for fam in (None, socket.AF_INET):
+        _set_gai_family(fam)
+        sess = requests.Session()
+        sess.trust_env = False          # 直连：本地代理常挂，国内接口无需经代理
+        for path in ("daykline", "kline"):
             try:
                 r = sess.get(
                     f"https://push2his.eastmoney.com/api/qt/stock/fflow/{path}/get",
-                    params=params, timeout=20,
-                    headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"})
+                    params=params, timeout=20, headers=sess_headers)
                 r.raise_for_status()
                 body = r.json()
                 klines = (body.get("data") or {}).get("klines") or []
@@ -469,14 +488,50 @@ def _fetch_market_fund_flow():
                     raise ValueError(f"{path}: klines 解析后为空")
                 if path != "daykline":
                     print("⚠️ 主力资金 daykline 路径失效，已降级 kline 路径（同源同口径）")
+                sess.close()
+                _set_gai_family(None)
                 return df
             except Exception as e:  # noqa: BLE001
                 last = e
-                if attempt == 0:
-                    time.sleep(0.8 + random.uniform(0, 0.4))
+                time.sleep(0.8 + random.uniform(0, 0.4))
+        sess.close()
+    _set_gai_family(None)
     # 两条路径都断 = 不是路径差异而是 IP/主机级风控 → 熔断，阻止后续 ETF 再打东财
     _em_mark_down()
     raise RuntimeError(f"东财主力资金两条路径均失败: {last}")
+
+
+def _fetch_tushare_market_flow(days=HIST_TRADING_DAYS):
+    """Tushare moneyflow 全市场聚合 → 与东财「主力净流入」同口径回退。
+
+    口径：主力 = 大单(buy_lg) + 超大单(buy_elg) 净额，单位万元 → 亿元。
+    实测 2026-11-20~12-01 与东财日值差 0.8~8.5 亿（<2%，来自股票池/舍入差异），
+    可作为东财 push2his 整 host 空响应时的同义替代，而不是换一个指标。
+    返回 [{date, net_yi, pct}]；无数据返回 []。
+    """
+    try:
+        import tushare as ts
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        import config
+        pro = ts.pro_api(config.TUSHARE_TOKEN)
+        end = date.today().strftime("%Y%m%d")
+        start = (date.today() - timedelta(days=60)).strftime("%Y%m%d")
+        cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=end,
+                            is_open="1")
+        dates = sorted(str(x) for x in cal["cal_date"].tolist())[-days:]
+        out = []
+        for d in dates:
+            df = pro.moneyflow(trade_date=d)
+            if df is None or df.empty:
+                continue
+            net = (df["buy_lg_amount"] + df["buy_elg_amount"]
+                   - df["sell_lg_amount"] - df["sell_elg_amount"]).sum() / 1e4
+            out.append({"date": f"{d[:4]}-{d[4:6]}-{d[6:]}",
+                        "net_yi": round(float(net), 2), "pct": None})
+        return out
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ Tushare 主力资金回退失败: {type(e).__name__}: {str(e)[:120]}")
+        return []
 
 
 def _load_flow_cache():
@@ -512,16 +567,37 @@ def collect_flows(include_northbound=True, save_cache=True):
     except Exception as e:  # noqa: BLE001
         # 留痕：verify_quant 用它在「序列为空」时区分外部断连 vs 静默丢数
         out['main_flow_error'] = f"{type(e).__name__}: {str(e)[:160]}"
-        # 同日重跑兜底：本次失败但当天早些时候已成功抓过 → 复用当日缓存，
-        # 避免后一轮把前一轮的好数据覆盖成空（2026-11-23 页面被清空的直接机制）。
+        # 同口径回退：Tushare moneyflow 聚合（大单+超大单），实测与东财差 <2%。
+        ts_series = _fetch_tushare_market_flow()
+        if ts_series:
+            out['main_flow_series'] = ts_series
+            out['main_flow_fallback'] = 'tushare'
+            out['main_flow_stale'] = (
+                ts_series[-1].get('date') != date.today().isoformat())
+            print(f"✅ 主力资金: 东财失败，已用 Tushare 同口径聚合"
+                  f"（最后 {ts_series[-1].get('date')}"
+                  f"{'，今日仍缺失' if out['main_flow_stale'] else ''}）")
+        # 再兜底：复用缓存序列，只用于「历史展示」。
+        # 2026-12-02/03 教训：原逻辑只在缓存末日==今天时复用，一次失败 →
+        # main_flow_series=[] → 表格 21 行整列全空（历史也一起消失）。
+        # 现改为接受 10 天内的缓存，并标记 stale；今日值/信号仍按缺失处理。
         cache = _load_flow_cache() or {}
         series = cache.get('series') or []
-        if series and series[-1].get('date') == date.today().isoformat():
-            out['main_flow_series'] = series
-            out['main_flow_cached_at'] = cache.get('fetched_at')
-            out.pop('main_flow_error', None)
-            print(f"✅ 主力资金: 本次抓取失败，复用当日已抓缓存"
-                  f"（{cache.get('fetched_at')}，{len(series)}日）")
+        if series and not ts_series:
+            last_date = series[-1].get('date') or ''
+            try:
+                age = (date.today() - date.fromisoformat(last_date)).days
+            except ValueError:
+                age = 999
+            if age <= 10:
+                out['main_flow_series'] = series
+                out['main_flow_cached_at'] = cache.get('fetched_at')
+                out['main_flow_stale'] = last_date != date.today().isoformat()
+                print(f"⚠️ 主力资金: 本次抓取失败，复用缓存历史"
+                      f"（{cache.get('fetched_at')}，最后 {last_date}"
+                      f"{'，今日仍缺失' if out['main_flow_stale'] else '，今日为盘中缓存'}）")
+            else:
+                print(f"⚠️ 主力资金流获取失败，缓存过旧（{last_date}）: {e}")
         else:
             print(f"⚠️ 主力资金流获取失败: {e}")
     if include_northbound:      # 补抓任务只需主力资金，少打一次东财
@@ -535,7 +611,15 @@ def collect_flows(include_northbound=True, save_cache=True):
         except Exception as e:  # noqa: BLE001
             print(f"⚠️ 北向资金获取失败: {e}")
     if out['main_flow_series']:
-        print(f"✅ 主力资金: 今日{out['main_flow_series'][-1]['net_yi']}亿")
+        if out.get('main_flow_stale'):
+            print(f"⚠️ 主力资金: 今日值缺失，序列最后 "
+                  f"{out['main_flow_series'][-1].get('date')}"
+                  f"（{out['main_flow_series'][-1].get('net_yi')}亿）")
+        elif out.get('main_flow_fallback'):
+            print(f"✅ 主力资金（Tushare 回退）: 今日"
+                  f"{out['main_flow_series'][-1]['net_yi']}亿")
+        else:
+            print(f"✅ 主力资金: 今日{out['main_flow_series'][-1]['net_yi']}亿")
     return out
 
 
@@ -652,8 +736,12 @@ def evaluate_signals(etf, flows):
                 if not complete_today else ''),
         data_incomplete=not complete_today)
 
-    mf = [x.get('net_yi') for x in (flows.get('main_flow_series') or [])]
-    if mf:
+    mf_rows = flows.get('main_flow_series') or []
+    mf = [x.get('net_yi') for x in mf_rows]
+    last_mf_date = (mf_rows[-1].get('date') if mf_rows else None)
+    fresh_mf = (bool(mf) and last_mf_date == date.today().isoformat()
+                and not flows.get('main_flow_stale'))
+    if fresh_mf:
         today_mf, hist_mf = mf[-1], mf[:-1]
         clean = [h for h in hist_mf if h is not None]
         mu = sum(clean) / max(1, len(clean))
@@ -664,9 +752,13 @@ def evaluate_signals(etf, flows):
             baseline=f'近{len(clean)}日均值 {round(mu, 1)}亿',
             direction=('主力资金异动加仓' if (today_mf or 0) > 0 else '主力资金异动撤离')
                       if (z is not None and abs(z) >= 1.0) else '',
-            note='东财「超大单+大单」净额，按单笔金额分类，非机构身份')
+            note=('Tushare moneyflow 聚合（东财断连回退，大单+超大单同口径）'
+                  if flows.get('main_flow_fallback') else
+                  '东财「超大单+大单」净额，按单笔金额分类，非机构身份'))
     else:
-        add('主力净流入', None, '亿', False, note='数据缺失（东财源断连，已指数退避重试）',
+        tail = f"；仅展示至 {last_mf_date} 的历史" if last_mf_date else ""
+        add('主力净流入', None, '亿', False,
+            note=f'今日数据缺失（东财源断连，已双栈重试并留痕{tail}）',
             data_incomplete=True)
 
     sigs.append({'name': '北向单日净买额', 'current': None, 'unit': '亿', 'triggered': False,
