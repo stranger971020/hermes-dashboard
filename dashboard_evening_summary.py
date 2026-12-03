@@ -215,7 +215,7 @@ def build() -> tuple[str, str | None]:
         lines.append(f"　全市场主力净流入：{mf_today:+.2f}亿（{src}）")
     ht = d.get("heat") or {}
     if ht.get("heat") is not None:
-        lines.append(f"　过热复合分：{ht.get('heat', 0):.0f}/100（{ht.get('label', '—')}）")
+        lines.append(f"　过热复合分：{ht.get('heat', 0):.0f}/100（{ht.get('label', '—')}；仅预警）")
     cw = d.get("crowding") or {}
     if cw.get("status"):
         lines.append(
