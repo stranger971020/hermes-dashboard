@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""dashboard_evening_summary.py — 18:30 投资晚报（一条消息，确定性，不调用 LLM）
+"""dashboard_evening_summary.py — 18:30 投资晚报（收盘复盘）
 
-2026-12-02: 替代 Hermes agent 的 18:30 看板日更编排 + 17:30 政策 EOD 独立推送。
-  · 7 段：①国家队（趋势系统口径）②要闻 ③信号 ④V6 ⑤政策 ⑥情绪 ⑦浮盈保护
-  · 信号触发并入同一条消息；run_quant_ratio.sh 以 QUANT_NO_PUSH=1 运行，避免双推。
-  · 数据源全部读本地产物（quant_data.json / policy/latest.json / v6_daily_<D>.json）。
-  · 失败不阻断：任一源缺失显示「—」，仍发消息 + 看板链接。
+2026-12-03 改版（用户反馈「晚报和早报没区别」）：
+  · 早报 = 计划（仓位/出场/纪律）；晚报 = 今日实际复盘，不再重复 V6 盒子。
+  · 5 段：① 今日盘面（指数/盘中监控）② 资金动向（盘中主力资金代理 + ETF 背景）
+    ③ 早间计划 vs 今日实际 ④ 今日政策/要闻 ⑤ 明日关注。
+  · V6 只保留一行「早间计划参考」；今日 V6 要等次日 02:45 才生成。
+  · 盘中主力资金代理读 national_team_intraday 的 state/snapshots（价量代理；
+    东财分钟主力流当前源断连时明确标注）。
 
 用法：
   python3 dashboard_evening_summary.py            # 发送
@@ -18,16 +20,30 @@ import glob
 import html
 import json
 import os
+import re
 import sys
+import urllib.request
 
 DASH = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(DASH, "quant_data.json")
 POLICY = os.path.join(DASH, "policy", "latest.json")
 V6_DIR = os.path.expanduser("~/projects/trend-trading-system/reports/v6_daily")
+BOT_LOG_DIR = os.path.expanduser("~/projects/trend-trading-system/logs")
+INTRADAY_STATE = os.path.expanduser("~/.hermes/state/national_team_intraday.json")
+INTRADAY_SNAP = os.path.expanduser(
+    "~/projects/trend-trading-system/logs/national_team_intraday.jsonl")
 URL = "https://stranger971020.github.io/hermes-dashboard/dashboard_investment.html"
 
 sys.path.insert(0, DASH)
 import quant_push as P  # noqa: E402
+
+MAIN_LABEL = {
+    "SUSPECTED_SUPPORT": "流入/托市",
+    "SUSPECTED_PRESSURE": "流出/打压",
+    "ABNORMAL": "方向不明",
+    "NORMAL": "中性",
+    "DATA_INSUFFICIENT": "数据不足",
+}
 
 
 def _load(path, default):
@@ -44,89 +60,193 @@ def _fmt(v, digits=2):
     return "—"
 
 
+def _pct(v):
+    return f"{v:+.2f}%" if isinstance(v, (int, float)) else "—"
+
+
 def _esc(s):
-    return html.escape(str(s or "—"), quote=False)
+    return html.escape(str(s if s is not None else "—"), quote=False)
+
+
+def fetch_indices():
+    """腾讯指数收盘：[(名称, 价格, 涨跌幅%, 成交额亿)]。"""
+    codes = {"sh000001": "上证", "sz399001": "深证", "sz399006": "创业板",
+             "sh000300": "沪深300"}
+    try:
+        url = "https://qt.gtimg.cn/q=" + ",".join(codes)
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        raw = urllib.request.urlopen(req, timeout=8).read().decode("gbk", "replace")
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    for line in raw.split(";"):
+        if '"' not in line:
+            continue
+        key = line.split("=")[0].split("_")[-1]
+        vals = line.split('"')[1].split("~")
+        if len(vals) < 40:
+            continue
+        try:
+            price = float(vals[3])
+            chg = float(vals[32])
+            amount_yi = float(vals[37]) / 1e4 if vals[37] else 0.0
+        except (TypeError, ValueError):
+            continue
+        out.append((codes.get(key, vals[1]), price, chg, amount_yi))
+    return out
+
+
+def bot_status(D: str) -> str:
+    """盘中 bot 当日是否有预案触发（读最后一条 poll 的 fired=[...]）。"""
+    p = os.path.join(BOT_LOG_DIR, f"intraday_monitor_{D}.log")
+    try:
+        with open(p, encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()[-40:]
+    except Exception:  # noqa: BLE001
+        return "无日志"
+    fired = None
+    for line in reversed(lines):
+        m = re.search(r"fired=\[([^\]]*)\]", line)
+        if m:
+            fired = m.group(1).strip()
+            break
+    if fired is None:
+        return "无触发记录"
+    return "无预案触发" if fired in ("", "-") else f"触发: {fired}"
+
+
+def intraday_proxy(D: str):
+    """今日盘中主力资金代理：state 收盘指标 + snapshots 全天最高广度。"""
+    st = _load(INTRADAY_STATE, {})
+    if st.get("date") != D:
+        return None
+    m = st.get("last_metrics") or {}
+    max_breadth, max_ratio, n = 0, 0.0, 0
+    try:
+        with open(INTRADAY_SNAP, encoding="utf-8") as fh:
+            for line in fh:
+                try:
+                    rec = json.loads(line)
+                except Exception:  # noqa: BLE001
+                    continue
+                if rec.get("date") != D:
+                    continue
+                n += 1
+                mm = rec.get("metrics") or {}
+                max_breadth = max(max_breadth, int(mm.get("breadth") or 0))
+                max_ratio = max(max_ratio, float(mm.get("median_ratio") or 0))
+    except Exception:  # noqa: BLE001
+        pass
+    return {"state": st, "metrics": m, "max_breadth": max_breadth,
+            "max_ratio": max_ratio, "n": n}
 
 
 def build() -> tuple[str, str | None]:
     d = _load(DATA, {})
-    D = d.get("date")
+    D = d.get("date") or ""
+    Dnum = str(D).replace("-", "")
     signals = d.get("signals") or {}
     etf = d.get("etf") or {}
     news = d.get("news_digest") or {}
-    # V6 在 02:45 生成，18:30 时当日报告尚未产出；用最新一份（并在标题标注其交易日）。
+    policy = _load(POLICY, {})
+
+    # V6 是「早间计划参考」（次日 02:45 才生成当日 V6）
     v6_files = sorted(glob.glob(os.path.join(V6_DIR, "v6_daily_*.json")))
     v6 = _load(v6_files[-1], {}) if v6_files else {}
     v6_date = v6.get("trading_date") or "—"
-    policy = _load(POLICY, {})
-
-    team = v6.get("national_team") or {}
     temp = v6.get("temperature") or {}
     pos = v6.get("position") or {}
     risk = v6.get("index_risk") or {}
-    guard = v6.get("risk_guard") or {}
-    emo = v6.get("emotion") or {}
+    team = v6.get("national_team") or {}
 
-    lines = [f"📊 <b>投资晚报 {_esc(D)}</b>", ""]
+    idx = fetch_indices()
+    bot = bot_status(Dnum)
+    proxy = intraday_proxy(Dnum)
 
-    # ① 国家队：趋势系统为单一 owner；全宽基净申购仅背景
+    lines = [f"📊 <b>投资晚报 {_esc(D)}（收盘复盘）</b>", ""]
+
+    # ① 今日盘面（今日实际）
+    lines.append("① <b>今日盘面</b>")
+    if idx:
+        parts = [f"{n} {price:.2f} {_pct(chg)}" for n, price, chg, _ in idx]
+        lines.append("　" + "｜".join(parts))
+        amt = next((a for _, _, _, a in idx if a), 0)
+        if amt:
+            lines.append(f"　成交（上证）{amt:.0f}亿")
+    else:
+        lines.append("　指数行情不可用")
+    lines.append(f"　盘中监控：{_esc(bot)}")
+
+    # ② 资金动向（今日盘中代理，非早报重复）
+    lines.append("")
+    lines.append("② <b>资金动向（盘中代理）</b>")
+    if proxy:
+        st = proxy["state"]
+        m = proxy["metrics"]
+        label = MAIN_LABEL.get(st.get("confirmed", "NORMAL"),
+                               st.get("confirmed", "NORMAL"))
+        lines.append(
+            f"　主力资金代理：<b>{_esc(label)}</b>"
+            f"（全天最高广度 {proxy['max_breadth']}/8 · 最高中位倍数 {proxy['max_ratio']:.1f}x）")
+        lines.append(
+            f"　收盘：价格/VWAP {_pct(m.get('median_pvw'))}"
+            f" · 溢价 {_pct(m.get('median_premium'))}"
+            f" · 涨跌 {_pct(m.get('median_chg'))}"
+            f" · 采样 {proxy['n']} 次")
+        lines.append("　⚠️ 价量代理，不是订单流/份额净申赎")
+    else:
+        lines.append("　主力资金代理：今日无盘中数据")
     net = etf.get("netbuy_today_yi")
     complete = bool(etf.get("netbuy_today_complete", True))
     missing = etf.get("netbuy_today_missing") or []
-    pct = next((s.get("percentile") for s in signals.get("signals", [])
-                if "全宽基" in str(s.get("name", ""))
-                or "国家队ETF净申购" in str(s.get("name", ""))), None)
-    lines.append(
-        f"① <b>国家队</b>：{_esc(team.get('verdict'))}"
-        f"（置信度 {_esc(team.get('confidence'))}，asof {_esc(team.get('asof_date'))}）")
     if complete:
-        bg = f"　全宽基ETF净申购（背景）：{_fmt(net)} 亿"
-        if pct is not None:
-            bg += f" · P{pct}"
+        lines.append(f"　全宽基ETF净申购（背景）：{_fmt(net)} 亿")
     else:
-        bg = ("　全宽基ETF净申购（背景）：—"
-              + (f"（缺{'、'.join(missing)}，待 22:17 刷新）" if missing else "（incomplete）"))
-    lines.append(bg)
+        lines.append("　全宽基ETF净申购（背景）：—"
+                     + (f"（缺{'、'.join(missing)}，待 22:17 刷新）" if missing else ""))
+    inc = [s.get("name") for s in signals.get("signals", [])
+           if s.get("data_incomplete") and "主力" in str(s.get("name", ""))]
+    if inc:
+        lines.append(f"　东财主力流：数据缺失（{('、'.join(_esc(x) for x in inc))}）")
 
-    # ② 要闻
-    items = news.get("items") or []
-    heads = "；".join(_esc(x.get("title", ""))[:42] for x in items[:3])
-    lines.append(f"② <b>要闻</b>：{heads or '—'}")
-
-    # ③ 信号（已并入，不再单独推）
+    # ③ 早间计划 vs 今日实际（只保留一行计划参考）
+    lines.append("")
+    lines.append("③ <b>早间计划 vs 今日实际</b>")
+    lines.append(
+        f"　早间 V6 {_esc(v6_date)}：温度 {_fmt(temp.get('temp'), 1)}/100 {_esc(temp.get('level'))}"
+        f" · 仓位 {_esc(pos.get('size'))}"
+        f" · 大盘风险 {_esc(risk.get('label'))}"
+        f" · 国家队 {_esc(team.get('verdict'))}(asof {_esc(team.get('asof_date'))})")
+    actual = []
+    if idx:
+        sh = next((x for x in idx if x[0] == "上证"), None)
+        if sh:
+            actual.append(f"上证 {_pct(sh[2])}")
+    if proxy:
+        actual.append("盘中代理 "
+                      + MAIN_LABEL.get(proxy["state"].get("confirmed", "NORMAL"), "—"))
+    actual.append(f"监控 {bot}")
+    lines.append("　今日实际：" + " · ".join(_esc(x) for x in actual))
     trig = signals.get("triggered_count", 0)
     names = [s.get("name") for s in signals.get("signals", []) if s.get("triggered")]
-    lines.append(f"③ <b>信号</b>：{trig} 条触发"
-                 + (f"（{'、'.join(_esc(x) for x in names)}）" if names else ""))
-    inc = [s.get("name") for s in signals.get("signals", []) if s.get("data_incomplete")]
-    if inc:
-        lines[-1] += f"｜数据缺失: {'、'.join(_esc(x) for x in inc)}"
+    lines.append(f"　信号：{trig} 条触发" + (f"（{'、'.join(_esc(x) for x in names)}）" if names else ""))
 
-    # ④ V6
+    # ④ 今日政策/要闻
+    lines.append("")
+    lines.append("④ <b>今日政策/要闻</b>")
     lines.append(
-        f"④ <b>V6</b>（{_esc(v6_date)}）：温度 {_fmt(temp.get('temp'), 1)}/100 {_esc(temp.get('level'))}"
-        f" · 仓位 {_esc(pos.get('size'))}"
-        f" · 大盘风险 {_esc(risk.get('label'))}")
+        f"　政策：E={_fmt(policy.get('effect_score'), 0)}"
+        f" · {_esc(policy.get('band'))} · cap {_fmt(policy.get('cap'), 1)}%")
+    items = news.get("items") or []
+    lines.append("　要闻：" + ("；".join(_esc(x.get("title", ""))[:42]
+                                        for x in items[:3]) or "—"))
 
-    # ⑤ 政策（17:30 EOD 已 --no-push，合并到这里）
-    lines.append(
-        f"⑤ <b>政策</b>：E={_fmt(policy.get('effect_score'), 0)}"
-        f" · {_esc(policy.get('band'))}"
-        f" · cap {_fmt(policy.get('cap'), 1)}%")
-
-    # ⑥ 情绪
-    lines.append(
-        f"⑥ <b>情绪</b>：{_fmt(emo.get('emo_score'), 0)}/100 {_esc(emo.get('phase'))}"
-        f" · 涨停{_esc(emo.get('limit_up'))}/跌停{_esc(emo.get('limit_down'))}")
-
-    # ⑦ 浮盈保护
-    ne = guard.get("new_entry") or {}
-    lines.append(
-        f"⑦ <b>浮盈保护</b>：{_esc(guard.get('state_label'))}"
-        f"（{_esc(guard.get('score'))}/8）"
-        f" · 新仓上限 {_esc(ne.get('ceiling_text'))}")
-
-    lines += ["", f'<a href="{URL}">查看完整投资看板</a>']
+    # ⑤ 明日关注
+    lines.append("")
+    lines.append("⑤ <b>明日关注</b>")
+    lines.append(f"　V6 {_esc(D)} 报告将于次日 02:45 生成；关注资金方向与仓位档变化。")
+    lines.append("")
+    lines.append(f'<a href="{URL}">查看完整投资看板</a>')
     return "\n".join(lines), D
 
 
