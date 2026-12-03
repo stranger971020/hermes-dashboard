@@ -51,6 +51,10 @@ def main():
     series = flows.get("main_flow_series") or []
     if not series:
         print(f"fail: 补抓仍失败（{str(flows.get('main_flow_error'))[:140]}）")
+        subprocess.run([PY, os.path.join(DASH, "dashboard_health.py"),
+                        "--phase", "crash", "--notify",
+                        "--error", "21:30 补抓后主力序列仍为空"],
+                       cwd=DASH, check=False)
         return 1
     fresh = (series[-1].get("date") == today
              and not flows.get("main_flow_stale"))
@@ -89,6 +93,9 @@ def main():
                     f"quant backfill: 主力资金晚间补抓 {today}"],
                    cwd=DASH, check=False)
     subprocess.run(["git", "push", "-q", "origin", "main"], cwd=DASH, check=False)
+    # 21:30 补抓后自检：主力仍 stale → 报警；回退 Tushare → info
+    subprocess.run([PY, os.path.join(DASH, "dashboard_health.py"),
+                    "--phase", "backfill", "--notify"], cwd=DASH, check=False)
     if fresh:
         print("✅ 已发布（未推 Telegram）")
         return 0

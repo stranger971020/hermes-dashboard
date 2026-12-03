@@ -16,6 +16,16 @@ DASHBOARD_PATH="${SCRIPT_DIR}"
 PY=/Users/jren/miniforge3/bin/python3
 THEME=${1:-quant}
 
+# 2026-12-03: 任一环节异常退出 → 自检脚本发 TG（否则只写日志，静默失败没人知道）
+health_on_exit() {
+    rc=$?
+    if [ "${rc}" -ne 0 ]; then
+        ${PY} "${DASHBOARD_PATH}/dashboard_health.py" --phase crash \
+            --error "run_quant_ratio.sh exit ${rc}" --notify || true
+    fi
+}
+trap health_on_exit EXIT
+
 echo "=== quant-ratio 投资看板刷新 (主题: ${THEME}) ==="
 
 # 1. 收集数据 → quant_data.json + history/{theme}_{date}.json
@@ -69,6 +79,10 @@ elif [ -f "${SIGNAL_FILE}" ] && ! grep -q "无触发" "${SIGNAL_FILE}"; then
 else
     echo "（无触发，静默）"
 fi
+
+echo ""
+echo "[6] 刷新后自检..."
+${PY} "${DASHBOARD_PATH}/dashboard_health.py" --phase evening --notify || true
 
 echo ""
 echo "=== quant-ratio ${THEME} 投资看板刷新完成 ==="
