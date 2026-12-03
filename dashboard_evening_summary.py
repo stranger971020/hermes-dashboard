@@ -213,6 +213,9 @@ def build() -> tuple[str, str | None]:
     if mf_today is not None:
         src = "Tushare 聚合" if flows.get("main_flow_fallback") else "东财"
         lines.append(f"　全市场主力净流入：{mf_today:+.2f}亿（{src}）")
+    ht = d.get("heat") or {}
+    if ht.get("heat") is not None:
+        lines.append(f"　过热复合分：{ht.get('heat', 0):.0f}/100（{ht.get('label', '—')}）")
     cw = d.get("crowding") or {}
     if cw.get("status"):
         lines.append(

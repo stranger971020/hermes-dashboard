@@ -935,6 +935,17 @@ def collect_margin(days: int = 260, do_fetch: bool = True):
     }
 
 
+def collect_heat():
+    """过热复合分 0-100（等权：仓位/加速/价格/交易/广度/资金，样本外验证）。"""
+    try:
+        sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
+        from analysis.market_heat_store import latest
+        return latest()
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 过热复合分读取失败: {type(e).__name__}: {str(e)[:80]}")
+        return None
+
+
 def collect_crowding():
     """资金拥挤度：两融 × ETF × 主力流（P3 结论展示，不做交易信号）。"""
     try:
@@ -967,6 +978,7 @@ def main():
     news = collect_news_digest()
     margin = collect_margin()
     crowding = collect_crowding()
+    heat = collect_heat()
     signals = evaluate_signals(etf, flows)
 
     data = {
@@ -980,6 +992,7 @@ def main():
         'flows': flows,
         'margin': margin,
         'crowding': crowding,
+        'heat': heat,
         'news_digest': news,
         'signals': signals,
     }

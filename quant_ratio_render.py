@@ -1231,6 +1231,23 @@ def render_module_margin(d):
         f'<td>{html.escape(str(x.get("quadrant") or "—"))}</td>'
         f'<td class="num">{x.get("n_stocks", 0)}</td></tr>'
         for x in (inds[:5] + inds[-5:] if len(inds) > 10 else inds))
+    heat = d.get("heat") or {}
+    heat_html = ""
+    if heat.get("heat") is not None:
+        _hc = "#b45309" if heat.get("heat", 0) >= 80 else "#475569"
+        _parts = []
+        for k, lab in (("p_margin_level", "余额分位"), ("p_margin_chg5", "5日加速"),
+                       ("p_price_ext", "价格偏离"), ("p_ret60", "60日涨幅"),
+                       ("p_turnover", "成交额"), ("p_etf5", "ETF5日"),
+                       ("p_main5", "主力5日"), ("p_breadth", "广度")):
+            if heat.get(k) is not None:
+                _parts.append(f"{lab}{heat[k]:.0f}")
+        heat_html = (f'<div style="margin-top:12px;padding:10px 12px;border-left:3px solid {_hc};'
+                     f'background:#f8fafc;font-size:11.5px;color:#334155">'
+                     f'🔥 过热复合分：<b>{heat.get("heat", 0):.1f}/100</b> '
+                     f'<b style="color:{_hc}">{html.escape(str(heat.get("label", "")))}</b>'
+                     f'<br><span style="color:#90a4ae">{" · ".join(_parts)}</span>'
+                     f'<br><span style="color:#90a4ae">{html.escape(str(heat.get("note", "")))}</span></div>')
     crowd = d.get("crowding") or {}
     crowd_html = ""
     if crowd.get("status"):
@@ -1276,6 +1293,7 @@ def render_module_margin(d):
 <th class="num">融券(亿)</th><th class="num">两融合计(亿)</th></tr></thead>
 <tbody>{rows}</tbody></table></div>
 {ind_html}
+{heat_html}
 {crowd_html}
 <div class="kv" style="margin-top:10px;color:#90a4ae">
   ⚠️ 两融是 T+1 数据（官方晚间/次日早间发布），18:30 的 asof 通常是上一交易日。

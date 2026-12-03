@@ -113,6 +113,14 @@ def check_margin(d, D, phase, crit, warn):
         warn.append("⑩ 行业杠杆汇总为空（行业映射或 margin_cache 缺数据）")
 
 
+def check_heat(d, crit, warn):
+    h = d.get("heat") or {}
+    if h.get("heat") is None:
+        warn.append("⑩ 过热复合分缺失（market_heat.csv 未更新）")
+    elif h.get("heat", 0) >= 80:
+        warn.append(f"⑩ 过热复合分 {h.get('heat'):.0f}/100 ≥80（过热观察）")
+
+
 def check_crowding(d, crit, warn):
     c = d.get("crowding") or {}
     if not c.get("status"):
@@ -349,6 +357,7 @@ def check(phase: str, error: str = "") -> tuple[list[str], list[str], list[str]]
     check_holdings(crit, warn)
     check_margin(d, D, phase, crit, warn)
     check_crowding(d, crit, warn)
+    check_heat(d, crit, warn)
     check_html_sections(sev)
     return crit, warn, info
 
