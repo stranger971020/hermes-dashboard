@@ -220,7 +220,7 @@ def build() -> tuple[str, str | None]:
         lines.append(
             f"　两融余额：{ml['total_yi']:.0f}亿"
             f"（融资{ml.get('rzye_yi', 0):.0f}+融券{ml.get('rqye_yi', 0):.0f}）"
-            f" · 5日{_mc:+.2f}% · asof {mg.get('asof', '—')}"
+            f" · 5日{_mc:+.2f}% · {mg.get('level_state', '—')} · asof {mg.get('asof', '—')}"
             if isinstance(_mc, (int, float))
             else f"　两融余额：{ml['total_yi']:.0f}亿 · asof {mg.get('asof', '—')}")
     inc = [s.get("name") for s in signals.get("signals", [])

@@ -776,7 +776,7 @@ def evaluate_signals(etf, flows):
 
 
 # ---------------- 主流程 ----------------
-def collect_margin(days: int = 66, do_fetch: bool = True):
+def collect_margin(days: int = 260, do_fetch: bool = True):
     """两融（融资+融券）日频序列：读 margin_cache，并顺手回补最近缺口。
 
     2026-12-03 新增。T 日数据 T+1 早间才在 Tushare 可用；18:30 刷新时
@@ -817,18 +817,37 @@ def collect_margin(days: int = 66, do_fetch: bool = True):
     chg5 = (tot[-1] / tot[-6] - 1) * 100 if len(tot) >= 6 else None
     chg20 = (tot[-1] / tot[-21] - 1) * 100 if len(tot) >= 21 else None
     hist = [(tot[i] / tot[i - 5] - 1) * 100 for i in range(5, len(tot) - 1)]
+    win = hist[-120:] if len(hist) >= 120 else hist
     z = None
-    if len(hist) >= 20:
-        mu = sum(hist) / len(hist)
-        sd = (sum((x - mu) ** 2 for x in hist) / len(hist)) ** 0.5
+    if len(win) >= 20:
+        mu = sum(win) / len(win)
+        sd = (sum((x - mu) ** 2 for x in win) / len(win)) ** 0.5
         z = round((chg5 - mu) / sd, 2) if sd else None
     pct = None
     if len(tot) >= 20:
         base = tot[-61:-1] if len(tot) >= 61 else tot[:-1]
         if base:
             pct = round(sum(1 for x in base if x <= tot[-1]) / len(base) * 100)
+    pct250 = None
+    if len(tot) >= 120:
+        base250 = tot[-251:-1] if len(tot) >= 251 else tot[:-1]
+        if base250:
+            pct250 = round(sum(1 for x in base250 if x <= tot[-1]) / len(base250) * 100)
     regime = ("杠杆加速" if (z is not None and z >= 2)
               else ("去杠杆压力" if (z is not None and z <= -2) else "平稳"))
+    # 2026-12-03 全历史(2015-2026)检验：
+    #   余额250日分位<=10 → 未来20日 +2.5%、P(涨≥10%) 12.8% vs 基准 4.6%，三阶段稳定；
+    #   5日变化 z>=2 → 短期回撤概率抬升（2020后明显，2015-19牛市段不成立）。
+    if pct250 is not None and pct250 <= 10:
+        level_state, warning = "低位（过冷）", "过冷：杠杆余额处于低位，未来20日反弹概率高于基准"
+    elif z is not None and z >= 2:
+        level_state, warning = "加速（过热警戒）", "过热警戒：5日杠杆加速，短期回撤概率抬升"
+    elif z is not None and z <= -2:
+        level_state, warning = "快速去杠杆", "去杠杆：波动放大，方向不确定"
+    elif pct250 is not None and pct250 >= 90:
+        level_state, warning = "高位", "高位：余额处于250日高位，但历史不单独预示下跌"
+    else:
+        level_state, warning = "中性", "正常"
 
     # 行业杠杆流向：最近一日 vs 5 个交易日前，按申万一级汇总融资余额
     industries = []
@@ -904,7 +923,10 @@ def collect_margin(days: int = 66, do_fetch: bool = True):
         "chg_20d_pct": round(chg20, 2) if chg20 is not None else None,
         "chg_5d_z": z,
         "pct_60d": pct,
+        "pct_250d": pct250,
         "leverage_regime": regime,
+        "level_state": level_state,
+        "extreme_warning": warning,
         "source": "Tushare margin_detail（融资 rzye + 融券 rqye；仅完整日 >=4000 只）",
         "caveat": "T+1 发布；18:30 时 asof 通常为上一交易日。两融是杠杆情绪，不是方向信号。",
     }

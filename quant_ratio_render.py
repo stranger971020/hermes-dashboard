@@ -1255,8 +1255,9 @@ def render_module_margin(d):
   <div class="flow-box"><div style="font-size:12px;color:#607d8b;margin-bottom:4px">趋势变化</div>
     <div style="font-size:12px;color:#607d8b;margin-top:4px">5日 <span class="{c5}" style="font-size:17px;font-weight:700">{_pp(chg5)}</span></div>
     <div style="font-size:12px;color:#607d8b;margin-top:6px">20日 <span class="{c20}" style="font-size:17px;font-weight:700">{_pp(chg20)}</span></div>
-    <div style="font-size:11px;color:#334155;margin-top:6px">杠杆状态：<b>{html.escape(str(m.get('leverage_regime') or '—'))}</b>
-      <span style="color:#90a4ae">(z={m.get('chg_5d_z', '—')}, 60日分位{m.get('pct_60d', '—')}%)</span></div>
+    <div style="font-size:11px;color:#334155;margin-top:6px">杠杆状态：<b>{html.escape(str(m.get('level_state') or m.get('leverage_regime') or '—'))}</b>
+      <span style="color:#90a4ae">(z={m.get('chg_5d_z', '—')}, 250日分位{m.get('pct_250d', '—')}%)</span></div>
+    <div style="font-size:10.5px;color:#b26a00;margin-top:4px">⚠️ {html.escape(str(m.get('extreme_warning') or '正常'))}</div>
     <div style="font-size:10.5px;color:#bbb;margin-top:4px">余额变化 ≠ 净买入（含偿还）</div></div>
 </div>
 <div class="table-scroll"><table><thead><tr><th>日期</th><th class="num">融资(亿)</th>
