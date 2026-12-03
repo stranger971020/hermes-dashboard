@@ -40,6 +40,8 @@ DASH = C.DASHBOARD_PATH
 DATA = C.DATA_FILE
 SIGNAL_FILE = os.path.join(DASH, "quant_push_signal.txt")
 SZ_CACHE = os.path.join(DASH, "cache", "etf_shares_szse.json")
+# 国家队 3 只深市池（159919/159845/159915）独立缓存：看板 21 只宽基缓存不含后两只。
+NT_SZ_CACHE = os.path.join(DASH, "cache", "nt_shares_szse.json")
 SH_CACHE = os.path.join(DASH, "cache", "etf_shares_sse.json")
 PRICE_BASIS = os.path.join(DASH, "cache", "etf_price_basis.json")
 STATE = os.path.join(DASH, "cache", "t1_refresh_state.json")
@@ -107,14 +109,48 @@ def sync_national_team_shares(D, now_dt):
     2026-12-02: 让 V6/国家队日报直接使用交易所 D 日份额，不再等 Tushare 的滞后。
     SSE 快照已带「统计日」守卫（见 sse_snapshot）；SZSE 快照无日期字段，以调用方
     传入的 D 为准，并记录 ingest 供健康检查对齐。
+
+    2026-12-03 修复:
+      · dashboard D 是 ISO（2026-12-02），趋势库 trade_date 是 YYYYMMDD（20261202）；
+        原样写入导致 max(trade_date) 仍停在 20261201。统一用 D_db=YYYYMMDD。
+      · 09:17 深市快照可能已切到新交易日；用 SZ_CACHE[D]（22:17 快照）逐只对比，
+        变化超过一半 → 用 22:17 缓存，不把新一天写成 D。
     """
     import sqlite3
+    D_db = D.replace("-", "")
     sse = sse_snapshot(D)
     try:
         szse = szse_snapshot()
     except Exception as e:  # noqa: BLE001
         print(f"[国家队份额同步] 深市快照失败: {e}")
         szse = None
+    sz_note = ""
+    nt_cache = load_json(NT_SZ_CACHE, {}) or {}
+    base_nt = nt_cache.get(D)
+
+    def _nt_snap(snap):
+        return {c[:6]: snap[c[:6]] for c in NT_POOL
+                if c.endswith(".SZ") and snap and snap.get(c[:6]) is not None}
+
+    cur_nt = _nt_snap(szse)
+    if base_nt and cur_nt:
+        common = [c for c in base_nt if c in cur_nt]
+        diff = sum(1 for c in common if base_nt[c] != cur_nt[c])
+        if common and diff > max(1, len(common) // 2):
+            sz_note = f"快照已切新交易日({diff}/{len(common)})，用 22:17 缓存"
+            print(f"[国家队份额同步] {sz_note}")
+            szse = base_nt
+        else:
+            sz_note = f"最新快照(diff={diff}/{len(common)})"
+            nt_cache[D] = cur_nt
+            save_json(NT_SZ_CACHE, nt_cache)
+    elif cur_nt:
+        nt_cache[D] = cur_nt
+        save_json(NT_SZ_CACHE, nt_cache)
+        sz_note = "首次抓取，已存 22:17 基线"
+    elif base_nt:
+        szse = base_nt
+        sz_note = "当前快照缺 NT 池，用 22:17 缓存"
     conn = sqlite3.connect(TREND_DB)
     try:
         conn.executescript("""
@@ -141,21 +177,23 @@ def sync_national_team_shares(D, now_dt):
                 shares = v[1] if isinstance(v, tuple) else v
                 if shares is None:
                     continue
-                rows.append((D, code, name, float(shares) / 1e4))  # 份 → 万份
+                rows.append((D_db, code, name, float(shares) / 1e4))  # 份 → 万份
             if rows:
                 conn.executemany(
                     "INSERT OR REPLACE INTO etf_share VALUES (?,?,?,?)", rows)
             status = "ok" if rows else ("missing" if snapshot is None else "empty")
             source = "exchange_sse" if market == "SH" else "exchange_szse"
+            detail = f"pool={len(rows)}" + (f";{sz_note}" if market == "SZ" and sz_note else "")
             conn.execute(
                 "INSERT OR REPLACE INTO etf_share_ingest VALUES (?,?,?,?,?,?)",
-                (source, D, now, len(rows), status, f"pool={len(rows)}"))
+                (source, D_db, now, len(rows), status, detail))
             return len(rows)
 
         n_sh = _upsert(sse, "SH")
         n_sz = _upsert(szse, "SZ")
         conn.commit()
-        print(f"[国家队份额同步] D={D} 沪={n_sh} 深={n_sz}")
+        print(f"[国家队份额同步] D={D_db} 沪={n_sh} 深={n_sz}"
+              + (f" | {sz_note}" if sz_note else ""))
     except Exception as e:  # noqa: BLE001
         print(f"[国家队份额同步] 失败: {e}")
     finally:
