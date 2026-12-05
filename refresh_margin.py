@@ -59,12 +59,18 @@ def main(argv=None) -> int:
     if not D:
         print("fail: quant_data 无 date")
         return 2
+    # 2026-12-05 修复：quant_data.date 是 'YYYY-MM-DD'，而 margin_cache /
+    # margin_market.csv 的 trade_date 是 'YYYYMMDD'。此前直接用 D 去比
+    # row[0]、去查 upsert_from_db，恒不相等 → 两融刷新永久失败、看板 asof
+    # 卡在旧日期（日志会出现「最新完整日=20261203（期望 2026-12-03）」这种
+    # 自相矛盾的行）。比较/查库/落库统一用紧凑格式 Dc，展示与文件名仍用 D。
+    Dc = D.replace("-", "")
 
     sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
     from analysis.margin_warning import fetch_today_margin
 
     row = _latest_full()
-    if not (row and row[0] == D and row[2] == 0):
+    if not (row and row[0] == Dc and row[2] == 0):
         try:
             fetch_today_margin(days=10)
         except Exception as e:  # noqa: BLE001
@@ -76,7 +82,7 @@ def main(argv=None) -> int:
         print("fail: margin_cache 无完整日")
         return 2
     date, n_rows, null_rq = row
-    if date != D or null_rq > 100:
+    if date != Dc or null_rq > 100:
         # 严格：T 日未齐 → 保持旧 asof，不写、不重渲染
         print(f"fail: 两融未就绪 最新完整日={date}（期望 {D}，"
               f"{n_rows} 行，rqye 空 {null_rq}）— 不降级、不更新")
@@ -103,7 +109,7 @@ def main(argv=None) -> int:
         if not done:
             conn = sqlite3.connect(DB)
             try:
-                upsert_from_db(conn, D)
+                upsert_from_db(conn, Dc)
             finally:
                 conn.close()
     except Exception as e:  # noqa: BLE001
