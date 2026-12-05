@@ -99,6 +99,9 @@ def scrub_path(t):
 
 # ── 顶栏卡片（每个数字都带判据）─────────────────────────────
 n_sched = len(S["hermes"]) + len(S["crontab"]) + len(S["launchd"])
+# 2026-12-05: 暂停/已完成的任务不该混进「运行中」口径
+n_paused = sum(1 for _r in S["hermes"] if _r.get("health") == "paused")
+n_active = n_sched - n_paused
 CK = D.get("checks", [])
 ck_fail = [c for c in CK if c.get("status") in ("fail", "error")]
 cron_fail = list(M.get("cron_failing") or [])
@@ -140,7 +143,9 @@ else:
     ob_cls, ob_sub = "err", "⚠️ 非本机绑定"
 
 cards = [
-    ("定时任务", n_sched, f"Hermes {len(S['hermes'])} · crontab {len(S['crontab'])} · launchd {len(S['launchd'])}", ""),
+    ("定时任务", n_active,
+     f"Hermes {len(S['hermes'])} · crontab {len(S['crontab'])} · launchd {len(S['launchd'])}"
+     + (f" · 共 {n_sched}，{n_paused} 已停" if n_paused else ""), ""),
     ("失败任务", failing, fail_sub, fail_cls),
     ("任务记录", A.get("total", 0), f"{len(A.get('groups', []))} 个主题簇", ""),
     ("最近备份", (backup_last[0] if backup_last else "未知"), f"{BK.get('commits', '?')} 次提交 · {bk_note}", bk_cls),
@@ -156,13 +161,23 @@ def tbl_hermes(rows):
         md = r.get("model") or "（跟随主模型）"
         cost = r.get("cost") or "—"
         cost_cls = "ok" if "免费" in cost else ("warn" if "跟踪" in cost or "跟随" in cost else "")
+        # 2026-12-05: 暂停/已完成的任务此前仍渲染 last_status=ok、并显示过期的
+        # next_run，导致看板「时间已过却写着还会运行」。这里显式区分状态。
+        _st = str(r.get("state") or "").lower()
+        if r.get("health") == "paused":
+            _pill = ('<span class="pill warn">已完成</span>' if _st == "completed"
+                     else '<span class="pill warn">已暂停</span>')
+            _next = "—"
+        else:
+            _pill = status_pill(r["last_status"])
+            _next = r["next_run"]
         h += (f'<tr><td><b>{e(r["name"])}</b></td>'
               f'<td class="mono">{e(r["schedule"])}</td>'
               f'<td class="mono small">{e(md)}<br><span class="pill {cost_cls}">{e(cost)}</span></td>'
               f'<td class="mono">{e(r["last_run"])}</td>'
-              f'<td>{status_pill(r["last_status"])}'
+              f'<td>{_pill}'
               + (f'<div class="sub" style="color:#f0708a">{(r.get("last_error") or "")[:70]}</div>' if r.get("health") in ("drift","config","error") else "")
-              + f'</td><td class="mono">{e(r["next_run"])}</td>'
+              + f'</td><td class="mono">{e(_next)}</td>'
               f'<td>{e(r["deliver"])}</td></tr>')
     return h + '</tbody></table>'
 
