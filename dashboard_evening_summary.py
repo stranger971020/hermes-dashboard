@@ -9,9 +9,16 @@
   · 盘中主力资金代理读 national_team_intraday 的 state/snapshots（价量代理；
     东财分钟主力流当前源断连时明确标注）。
 
+2026-12-05 修复（周六重复推送）：
+  · 现象：cron 每日 18:30 触发，run_quant_ratio 已识别「非交易日，跳过」，
+    但本脚本仍用 quant_data.json 的旧数据日（周五）再推一遍收盘复盘。
+  · 闸门：quant_data.json 的 date ≠ 今天（非交易日或未日更）→ 打印后 exit 0，
+    不发送；--dry-run 不受限（仅供人工检查）。
+  · cron 同步改为工作日 `30 18 * * 1-5`。
+
 用法：
   python3 dashboard_evening_summary.py            # 发送
-  python3 dashboard_evening_summary.py --dry-run  # 只打印
+  python3 dashboard_evening_summary.py --dry-run  # 只打印（不看交易日闸门）
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ import os
 import re
 import sys
 import urllib.request
+from datetime import date
 
 DASH = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(DASH, "quant_data.json")
@@ -286,6 +294,15 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args(argv)
+    # 交易日闸门：非交易日（周末/法定节假日）或日更未产出时，数据日仍是上一
+    # 交易日；此时推送只会把旧复盘重发一遍。--dry-run 保留人工检查能力。
+    if not args.dry_run:
+        D0 = str((_load(DATA, {}) or {}).get("date") or "")
+        today = date.today().isoformat()
+        if D0 != today:
+            print(f"⏸ 数据日 {D0 or '—'} ≠ 今天 {today}"
+                  "（非交易日或未日更），跳过晚报")
+            return 0
     text, D = build()
     print(text)
     if args.dry_run:

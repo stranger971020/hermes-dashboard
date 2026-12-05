@@ -33,6 +33,13 @@
 用法：
   python3 dashboard_health.py --phase evening --notify
   python3 dashboard_health.py --phase final            # 只打印，不推送
+
+2026-12-05 修复：
+  · 去重签名误用未定义的 `phase` → NameError。该分支只在 crit/warn 非空时执行，
+    所以平时「自检通过」不暴露；一旦真有问题就在 push_notice 之前崩溃，
+    18:30 的「看板未刷新」告警因此没有送达（已改 args.phase）。
+  · 非交易日（周末/法定节假日）直接跳过自检，避免周末误报
+    「看板未刷新/要闻不是今天」；crash 阶段仍照常上报真实异常。
 """
 from __future__ import annotations
 
@@ -86,6 +93,63 @@ def _as_date(s):
 def _age_days(s, today: date | None = None):
     d = _as_date(s)
     return None if d is None else ((today or date.today()) - d).days
+
+
+CAL_CACHE = os.path.expanduser("~/.hermes/state/trading_calendar.json")
+
+
+def _calendar_dates() -> list[str]:
+    """沪深交易日历（akshare），本地缓存 30 天；失败时返回缓存/空。
+
+    只在「工作日且当日数据未产出」时才真正联网，周末/正常交易日不触发。
+    """
+    today = date.today()
+    cache = _load(CAL_CACHE, {}) or {}
+    cached = [str(x) for x in (cache.get("dates") or [])]
+    fetched = _as_date(cache.get("fetched"))
+    if (cached and fetched and (today - fetched).days <= 30
+            and cached[-1] >= today.isoformat()):
+        return cached
+    try:
+        import signal
+
+        import akshare as ak
+
+        def _on_alarm(signum, frame):  # noqa: ARG001
+            raise TimeoutError("交易日历请求超时")
+
+        old = signal.signal(signal.SIGALRM, _on_alarm)
+        signal.setitimer(signal.ITIMER_REAL, 15)   # 网络卡住不拖死 18:30 管道
+        try:
+            df = ak.tool_trade_date_hist_sina()
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old)
+        dates = sorted({str(x) for x in df["trade_date"]})
+        os.makedirs(os.path.dirname(CAL_CACHE), exist_ok=True)
+        with open(CAL_CACHE, "w", encoding="utf-8") as fh:
+            json.dump({"fetched": today.isoformat(), "dates": dates},
+                      fh, ensure_ascii=False)
+        return dates
+    except Exception as e:  # noqa: BLE001
+        print(f"⚠️ 交易日历获取失败: {e}")
+        return cached
+
+
+def is_trading_day(day: date, d: dict | None = None) -> bool:
+    """周末必非；当日数据已产出必是；否则查日历。
+
+    日历不可用、或尚未覆盖到今天（跨年未更新）时保守返回工作日=True：
+    宁可多报一次，也不能把真故障静默跳过。
+    """
+    if day.weekday() >= 5:
+        return False
+    if d and str(d.get("date") or "") == day.isoformat():
+        return True
+    dates = _calendar_dates()
+    if dates and dates[-1] >= day.isoformat():
+        return day.isoformat() in dates
+    return True
 
 
 def check_margin(d, D, phase, crit, warn):
@@ -461,6 +525,13 @@ def main(argv=None) -> int:
                     help="忽略同日去重，强制发送（手动测试用）")
     args = ap.parse_args(argv)
 
+    # 非交易日无刷新、无 V6/要闻产出，自检只会误报（2026-12-05 周六 18:30
+    # 即因缺此闸门把「看板未刷新」当故障）。crash 阶段仍照常报真实异常。
+    if args.phase != "crash" and not is_trading_day(date.today(), _load(DATA, {})):
+        print(f"⏸ {date.today().isoformat()} 非交易日，跳过看板自检"
+              f"（{args.phase}）")
+        return 0
+
     crit, warn, info = check(args.phase, args.error)
     msg = build_message(crit, warn, info, args.phase)
     print(msg or "✅ 投资看板自检通过")
@@ -471,7 +542,8 @@ def main(argv=None) -> int:
         D = (_load(DATA) or {}).get("date") or date.today().isoformat()
         basis = "|".join(sorted(crit + warn))
         if basis:
-            basis += "||" + "|".join(_action_for(x, phase) for x in crit + warn)
+            basis += "||" + "|".join(_action_for(x, args.phase)
+                                     for x in crit + warn)
         else:
             basis = "|".join(info)
         sig = hashlib.sha1(basis.encode()).hexdigest()[:12]
