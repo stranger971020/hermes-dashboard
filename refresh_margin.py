@@ -36,6 +36,15 @@ sys.path.insert(0, DASH)
 import collect_quant_ratio as C  # noqa: E402
 
 
+def compact_date(d: str) -> str:
+    """把 'YYYY-MM-DD' 归一为 margin_cache / margin_market.csv 的 'YYYYMMDD'。
+
+    两套表格式不一致是本文件 2026-12-05 之前永久失败的直接原因；所有跨表
+    比较都必须经过这里，别再手写 replace。
+    """
+    return str(d).replace("-", "")
+
+
 def _latest_full():
     conn = sqlite3.connect(DB)
     try:
@@ -64,7 +73,7 @@ def main(argv=None) -> int:
     # row[0]、去查 upsert_from_db，恒不相等 → 两融刷新永久失败、看板 asof
     # 卡在旧日期（日志会出现「最新完整日=20261203（期望 2026-12-03）」这种
     # 自相矛盾的行）。比较/查库/落库统一用紧凑格式 Dc，展示与文件名仍用 D。
-    Dc = D.replace("-", "")
+    Dc = compact_date(D)
 
     sys.path.insert(0, "/Users/jren/projects/trend-trading-system")
     from analysis.margin_warning import fetch_today_margin
