@@ -219,7 +219,11 @@ def check_v6(phase, crit, warn):
     if phase in ("morning", "preopen"):
         # V6 在交易日 02:45 生成「上一交易日」的报告；判据是今天有没有跑管道，
         # 不是 trading_date==今天（那要等次日 02:45）。
-        if _as_date(s.get("generated_at")) != date.today():
+        # 2026-12-05: V6 cron 由周一至周五改为「周二至周六」（周五的报告在周六出，
+        # 周一不再重复推同一交易日）。周一本来就没有新交易日数据、也不会跑管道，
+        # 这里跳过「今天生成」的严格判据，回落到下面的 age 判据，避免每周一误报。
+        _v6_runs_today = date.today().weekday() in (1, 2, 3, 4, 5)
+        if _v6_runs_today and _as_date(s.get("generated_at")) != date.today():
             crit.append(f"最新 V6 不是今天生成：generated_at={s.get('generated_at')}"
                         f"（02:45 管道可能失败）")
     else:
