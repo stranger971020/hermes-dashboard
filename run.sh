@@ -84,8 +84,16 @@ if git diff --cached --quiet; then
   echo "$TS no changes"
 else
   git commit -q -m "dashboard: $(date '+%F %T')" || true
-  if git push -q origin main 2>/dev/null; then echo "$TS OK pushed $(git rev-parse --short HEAD)"
-  else echo "$TS WARN: push 失败（看板已在本地/vault，不影响查看）"; fi
+  # 2026-12-08 Claude: cron 进程不在 GUI 会话里，读不到登录钥匙串（实测 security/gh/
+  # credential-fill 全失败）→ 认证类 push 在本会话必然失败。有凭据才推，否则交给
+  # GUI 会话的 com.jren.git-push agent（13/17 分钟的日志会显示跳过，不算故障）。
+  # 同时不再吞 stderr：12-05~12-08 期间这里只打「push 失败」，真实原因看不见。
+  if printf 'protocol=https\nhost=github.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | grep -q '^password='; then
+    if PUSH_ERR=$(git push -q origin main 2>&1); then echo "$TS OK pushed $(git rev-parse --short HEAD)"
+    else echo "$TS WARN: push 失败（看板已在本地/vault，不影响查看）: $(printf '%s' "$PUSH_ERR" | tail -1 | cut -c1-160)"; fi
+  else
+    echo "$TS push 跳过（本会话取不到凭据），交给 com.jren.git-push"
+  fi
 fi
 
 # 3) 记录指纹（仅在成功刷新后）

@@ -58,8 +58,14 @@ if [ -d "${DASHBOARD_PATH}/.git" ]; then
         "history/${THEME}_*.html" "history/${THEME}_*.json" 2>/dev/null || true
     git commit -m "quant-ratio: update ${THEME} dashboard [$(date +%Y-%m-%d)]" 2>/dev/null \
         || echo "Git commit skipped (no changes)"
-    git push origin main 2>/dev/null || echo "Git push failed (will retry next run)"
-    echo "✅ Git committed + pushed."
+    # 2026-12-08: cron 会话读不到登录钥匙串 → 有凭据才推，否则随后的
+    # com.jren.git-push（GUI 会话，每 15 分钟）会补推。
+    if printf 'protocol=https\nhost=github.com\n\n' | GIT_TERMINAL_PROMPT=0 git credential fill 2>/dev/null | grep -q '^password='; then
+        git push origin main 2>/dev/null || echo "Git push failed (com.jren.git-push 会在 15 分钟内补推)"
+        echo "✅ Git committed + pushed."
+    else
+        echo "✅ Git committed（本会话取不到凭据，push 交给 com.jren.git-push）"
+    fi
 else
     echo ""
     echo "[4/5] 跳过Git提交（未初始化）"

@@ -75,6 +75,11 @@ CHECKS = [
         "key": "vault_backup", "name": "Vault 备份",
         "builtin": "vault_backup", "every": 360, "timeout": 30,
     },
+    # 2026-12-08: cron 读不到登录钥匙串 → push 改由 gui/501 的 launchd agent 承担。
+    {
+        "key": "push_agent", "name": "GitHub 推送 Agent",
+        "builtin": "push_agent", "every": 60, "timeout": 30,
+    },
 ]
 
 
@@ -239,27 +244,65 @@ def check_provider_wiring():
     return "ok", "provider 名已全部接上 profile"
 
 
-def _github_push_cred_problem():
-    """cron 下 git push 的凭据助手能不能用。返回问题描述，正常返回 ""。
+PUSH_REPOS = [(os.path.join(HOME, "backups/obsidian-vault"), "vault 备份库"),
+              (os.path.join(HOME, "projects/hermes-dashboard"), "投资看板")]
 
-    2026-12-08 事故：~/.gitconfig 在 12-05 22:04 被改成 `helper = !gh auth git-credential`。
-    gh 的助手在 cron/后台会话里读不到钥匙串 → 不输出凭据 → git 回退到交互式提问
-    （"could not read Username ... Device not configured"），此后 vault 备份与看板 push 全失败，
-    终端里却正常，容易被误判成代理问题。这里按「解析后的配置」断言，而不是 grep 文件，
-    避免 `credential.https://gist.github.com` 段里同样存在的 gh 助手造成误判。
+
+def _unpushed(repo):
+    """返回 (未推送提交数, 最老未推送提交的年龄秒数)；无法计算返回 (None, None)。
+
+    不解析日志、不信 agent 的自述：直接问 git 本地 HEAD 与远端跟踪分支的差集。
+    推送成功 git 会更新 @{u}，所以这里为 0 就代表「已知范围内没有掉队的提交」。
     """
     try:
-        p = subprocess.run(["/usr/bin/git", "config", "--get-all",
-                            "credential.https://github.com.helper"],
-                           capture_output=True, text=True, timeout=10)
-    except Exception as exc:  # noqa: BLE001
-        return f"无法读取 git 凭据助手配置: {str(exc)[:60]}"
-    helpers = [h.strip() for h in (p.stdout or "").splitlines() if h.strip()]
-    bad = [h for h in helpers if "gh auth git-credential" in h]
-    if bad:
-        return ("github.com 凭据助手是 gh 助手（cron 会话读不到钥匙串，push 会静默失败）: "
-                + bad[0][:60] + " → 改成 osxkeychain")
-    return ""
+        r = subprocess.run(["/usr/bin/git", "-C", repo, "rev-list", "--count", "@{u}..HEAD"],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            return None, None
+        n = int((r.stdout or "0").strip() or 0)
+        if n == 0:
+            return 0, 0
+        r2 = subprocess.run(["/usr/bin/git", "-C", repo, "log", "--format=%ct", "--reverse",
+                             "@{u}..HEAD"], capture_output=True, text=True, timeout=15)
+        oldest = min((int(x) for x in (r2.stdout or "").split() if x.isdigit()), default=0)
+        age = max(0, int(datetime.datetime.now().timestamp()) - oldest) if oldest else 0
+        return n, age
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def check_push_agent():
+    """内置：GUI 会话的 git push agent 是否真的把提交推出去了（2026-12-08 新增）。
+
+    背景：cron 由 root 的 /usr/sbin/cron 拉起，子进程不在用户的 GUI 登录会话里，
+    **读不到登录钥匙串**（实测 `security show-keychain-info` rc=36、`gh auth status`
+    报 Failed to log in、`git credential fill` 返回空；同一脚本放 gui/501 launchd job
+    则全部正常）。因此 cron 只负责镜像/提交，push 交给 com.jren.git-push
+    （~/Library/LaunchAgents/com.jren.git-push.plist → ~/.hermes/scripts/push_guisession.sh，
+    每 15 分钟）。
+
+    断言两件事，缺一不可 —— 刻意不依赖日志末行：
+      心跳 —— agent 日志 3h 内有更新（agent 没被卸载/没停）；
+      结果 —— 每个仓库都没有「超过 45 分钟还没推出去」的提交（推失败/agent 空转都会堆在这里）。
+    为什么不看日志里的 ERROR：15 分钟后的 idle 行会把上一条 ERROR 顶掉，问题就静音了。
+    """
+    problems = []
+    logf = os.path.join(HOME, ".hermes/logs/git-push-agent.log")
+    if not os.path.exists(logf):
+        problems.append("push agent 日志不存在（com.jren.git-push 从未运行）")
+    else:
+        age_h = (datetime.datetime.now().timestamp() - os.path.getmtime(logf)) / 3600
+        if age_h > 3:
+            problems.append(f"push agent 停更 {age_h:.1f}h（>3h；未登录/未加载 launchd job？）")
+    for repo, label in PUSH_REPOS:
+        n, age = _unpushed(repo)
+        if n is None:
+            problems.append(f"{label}: 无法计算未推送提交（仓库/upstream 异常）")
+        elif n > 0 and age > 2700:
+            problems.append(f"{label}: {n} 个提交未推送，最老的已 {age/60:.0f} 分钟")
+    if problems:
+        return "fail", " | ".join(problems[:3])
+    return "ok", "agent 在跑，两个仓库均无掉队提交"
 
 
 def check_vault_backup():
@@ -270,11 +313,10 @@ def check_vault_backup():
     （`Operation not permitted`，rsync 退出码 23）；只有 ~/miniforge3/bin/python3.13 持有
     Full Disk Access。rsync 失败有日志但无人消费 → 页面与晨报长期报绿。
 
-    本检查同时断言三件事，缺一不可：
+    本检查同时断言两件事，缺一不可：
       接线 —— cron 那一行用的是已授权解释器（改回 shell 即 fail）；
-      凭据 —— github.com 的 push 凭据助手在 cron 会话里可用（2026-12-08 新增，见
-              _github_push_cred_problem：gh 助手在后台会话读不到钥匙串）；
       结果 —— 日志新鲜（>36h 视为未运行）且末行不含 ERROR。
+    推送（push）不在这里断言：cron 会话拿不到钥匙串，push 由 check_push_agent 单独守。
     """
     logf = os.path.join(HOME, ".hermes/logs/vault-backup.log")
     try:
@@ -287,9 +329,6 @@ def check_vault_backup():
         return "fail", "找不到 Vault 备份的 crontab 行（备份已从调度里消失）"
     if "/miniforge3/bin/python3" not in line:
         return "fail", f"备份 cron 未用已授权解释器（TCC 会拒绝读 vault）: {line[:64]}"
-    cred = _github_push_cred_problem()
-    if cred:
-        return "fail", cred
     if not os.path.exists(logf):
         return "fail", "备份日志不存在（备份从未运行）"
     age_h = (datetime.datetime.now().timestamp() - os.path.getmtime(logf)) / 3600
@@ -307,7 +346,7 @@ def check_vault_backup():
 
 
 BUILTINS = {"cron": check_cron, "egress": check_egress, "provider_wiring": check_provider_wiring,
-            "vault_backup": check_vault_backup}
+            "vault_backup": check_vault_backup, "push_agent": check_push_agent}
 
 
 def run_one(chk, now):
