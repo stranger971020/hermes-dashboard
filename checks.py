@@ -239,6 +239,29 @@ def check_provider_wiring():
     return "ok", "provider 名已全部接上 profile"
 
 
+def _github_push_cred_problem():
+    """cron 下 git push 的凭据助手能不能用。返回问题描述，正常返回 ""。
+
+    2026-12-08 事故：~/.gitconfig 在 12-05 22:04 被改成 `helper = !gh auth git-credential`。
+    gh 的助手在 cron/后台会话里读不到钥匙串 → 不输出凭据 → git 回退到交互式提问
+    （"could not read Username ... Device not configured"），此后 vault 备份与看板 push 全失败，
+    终端里却正常，容易被误判成代理问题。这里按「解析后的配置」断言，而不是 grep 文件，
+    避免 `credential.https://gist.github.com` 段里同样存在的 gh 助手造成误判。
+    """
+    try:
+        p = subprocess.run(["/usr/bin/git", "config", "--get-all",
+                            "credential.https://github.com.helper"],
+                           capture_output=True, text=True, timeout=10)
+    except Exception as exc:  # noqa: BLE001
+        return f"无法读取 git 凭据助手配置: {str(exc)[:60]}"
+    helpers = [h.strip() for h in (p.stdout or "").splitlines() if h.strip()]
+    bad = [h for h in helpers if "gh auth git-credential" in h]
+    if bad:
+        return ("github.com 凭据助手是 gh 助手（cron 会话读不到钥匙串，push 会静默失败）: "
+                + bad[0][:60] + " → 改成 osxkeychain")
+    return ""
+
+
 def check_vault_backup():
     """内置：Vault 备份是否真的在跑、真的成功（2026-10-13 审计 TASK-20261013-001）。
 
@@ -247,8 +270,10 @@ def check_vault_backup():
     （`Operation not permitted`，rsync 退出码 23）；只有 ~/miniforge3/bin/python3.13 持有
     Full Disk Access。rsync 失败有日志但无人消费 → 页面与晨报长期报绿。
 
-    本检查同时断言两件事，缺一不可：
+    本检查同时断言三件事，缺一不可：
       接线 —— cron 那一行用的是已授权解释器（改回 shell 即 fail）；
+      凭据 —— github.com 的 push 凭据助手在 cron 会话里可用（2026-12-08 新增，见
+              _github_push_cred_problem：gh 助手在后台会话读不到钥匙串）；
       结果 —— 日志新鲜（>36h 视为未运行）且末行不含 ERROR。
     """
     logf = os.path.join(HOME, ".hermes/logs/vault-backup.log")
@@ -262,6 +287,9 @@ def check_vault_backup():
         return "fail", "找不到 Vault 备份的 crontab 行（备份已从调度里消失）"
     if "/miniforge3/bin/python3" not in line:
         return "fail", f"备份 cron 未用已授权解释器（TCC 会拒绝读 vault）: {line[:64]}"
+    cred = _github_push_cred_problem()
+    if cred:
+        return "fail", cred
     if not os.path.exists(logf):
         return "fail", "备份日志不存在（备份从未运行）"
     age_h = (datetime.datetime.now().timestamp() - os.path.getmtime(logf)) / 3600
