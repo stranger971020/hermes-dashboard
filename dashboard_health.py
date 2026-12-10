@@ -438,7 +438,8 @@ def _action_for(text: str, phase: str) -> str:
       · 深市 ETF 份额 22:17 抓取；沪市 T+1 22:17 常未发布，09:17 复核补齐。
       · HTML/verify 失败 → 22:17 T+1 publish 会重渲染（若有份额变化）。
       · V6 当日缺失 → 次日 02:45 管道；过了 02:45 只能人工。
-      · 要闻 08:30、政策 17:30、活跃度 18:30、持仓季度 —— 当天都没有第二次自动重试。
+      · 要闻 08:30 管道 → 08:47/09:10 refresh_news_morning.py 自动进看板（2026-12-10 新增）；
+        vault 无今日文件 = 管道失败，需人工。政策 17:30、活跃度 18:30、持仓季度 —— 当天没有第二次自动重试。
     """
     if "两融" in text:
         if phase == "morning":
@@ -479,7 +480,16 @@ def _action_for(text: str, phase: str) -> str:
             return "需人工：02:45 已过，开盘前重跑 V6 管道"
         return "预计次日 02:45 管道可自愈；08:50 复查"
     if "要闻" in text:
-        return "需人工：无同日自动重试（手动跑 news_daily.sh）"
+        # 2026-12-10：新增早间要闻刷新（refresh_news_morning.py，cron 08:47/09:10）——
+        # vault 有今日文件即自动进看板；无今日文件才是管道真失败。
+        if phase == "preopen":
+            return ("预计 08:47/09:10 要闻刷新可自愈（vault 有今日文件时）；"
+                    "09:25 仍缺 = 管道失败 → 手动跑 news_daily.sh")
+        if phase == "morning":
+            return ("需人工：查 vault/raw/articles/groundapi 有无今日 YYYYMMDD_*.md ——"
+                    "有→重跑 refresh_news_morning.py；无→管道失败，"
+                    "先跑 news_daily.sh 再刷新")
+        return "预计次日 08:47/09:10 要闻刷新可自愈（vault 有今日文件时）；否则手动跑 news_daily.sh"
     if "政策" in text:
         return "需人工：下次 EOD 是明日 17:30（手动跑 policy eod）"
     if "量化活跃度" in text:
