@@ -680,6 +680,23 @@ def collect_news_digest():
                     j += 1
                 i = j
                 continue
+            # digest v3.0（2026-08）起主题级 🧠 归纳改为条目级「🎯 重点条目解读」
+            # （"- 标题 → 为什么重要"）。两种标记都收，缺一种不至于看板要点归零。
+            if '🎯 重点条目解读' in lines[i]:
+                j = i + 1
+                while j < len(lines) and lines[j].strip() == "":
+                    j += 1
+                while j < len(lines):
+                    lm = re.match(r'^\s*[-•]\s+(.+?)\s*$', lines[j])
+                    if not lm:
+                        break
+                    pt = lm.group(1)[:200]
+                    if pt not in seen_points and len(result['themes_points']) < 12:
+                        seen_points.add(pt)
+                        result['themes_points'].append({'theme': cur_theme, 'point': pt})
+                    j += 1
+                i = j
+                continue
             im = re.search(r'\[([^\]]+)\]\((https?://[^)]+)\)', lines[i])
             if im and len(result['items']) < 12 and im.group(2) not in seen_urls:
                 seen_urls.add(im.group(2))

@@ -205,6 +205,10 @@ def check_news(d, crit, warn):
         warn.append(f"要闻条数过少：{len(n.get('items') or [])}")
     if len(n.get("source_files") or []) < 4:
         warn.append(f"要闻信源覆盖不足：{len(n.get('source_files') or [])} 个主题")
+    # 2026-12-10：digest v3.0 把 🧠 归纳换成 🎯 重点解读后，collector 只认旧标记 →
+    # 要点静默归零好几天没人发现。缺要点 = 解析/管道问题，至少给个警告。
+    if _as_date(nd) == today and not n.get("themes_points"):
+        warn.append("要闻 AI 要点为 0（digest 🎯/🧠 块缺失或 collector 未解析）")
 
 
 def check_v6(phase, crit, warn):
