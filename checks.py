@@ -80,6 +80,12 @@ CHECKS = [
         "key": "push_agent", "name": "GitHub 推送 Agent",
         "builtin": "push_agent", "every": 60, "timeout": 30,
     },
+    # 2026-12-11：news 每日页 + V6 报告页各自静默断更数日而看板报绿。把「Pages 是否在发布」纳入常驻检查，
+    # 同时断言「有没有在产」（最新 dated page 新鲜度）与「有没有发出去」（无掉队的 pages 提交）。
+    {
+        "key": "pages", "name": "Pages 日报/报告发布",
+        "builtin": "pages_publish", "every": 60, "timeout": 30,
+    },
 ]
 
 
@@ -345,8 +351,94 @@ def check_vault_backup():
     return "ok", f"{age_h:.1f}h 前: {last[-56:]}"
 
 
+PAGES_SITES = [
+    # (label, git_repo_dir, pages_dir, date_in_filename_pattern, allow_gap_days)
+    ("财经/科技早报页", os.path.join(HOME, "projects/hermes-dashboard"),
+     os.path.join(HOME, "projects/hermes-dashboard/news"), r"(\d{4}-\d{2}-\d{2})\.html$", 1),
+    ("V6 报告页", TT,
+     os.path.join(TT, "reports/v6_daily"), r"v6_daily_(\d{8})\.html$", 3),
+]
+
+
+def _newest_dated_page(pages_dir, pat):
+    """返回 (YYYYMMDD, filename)：该目录下日期最新的一篇；无则 (None, None)。"""
+    best = None
+    try:
+        for fn in os.listdir(pages_dir):
+            m = re.search(pat, fn)
+            if not m:
+                continue
+            d = m.group(1).replace("-", "")
+            if best is None or d > best[0]:
+                best = (d, fn)
+    except OSError:
+        return None, None
+    return (best[0], best[1]) if best else (None, None)
+
+
+def _unpushed_pages(repo, sub):
+    """该仓「只动 pages 子目录」的未推送提交：(count, oldest_age_s)。无则 (0,0)/异常(None,None)。
+
+    比整仓 rev-list 更精准：dev WIP（改别的文件）不算数，只有「产了但没发出去的日报/报告页」才算。
+    """
+    try:
+        r = subprocess.run(["/usr/bin/git", "-C", repo, "rev-list", "--count", "@{u}..HEAD", "--", sub],
+                           capture_output=True, text=True, timeout=15)
+        if r.returncode != 0:
+            return None, None
+        n = int((r.stdout or "0").strip() or 0)
+        if n == 0:
+            return 0, 0
+        r2 = subprocess.run(["/usr/bin/git", "-C", repo, "log", "--format=%ct", "--reverse", "@{u}..HEAD", "--", sub],
+                            capture_output=True, text=True, timeout=15)
+        oldest = min((int(x) for x in (r2.stdout or "").split() if x.isdigit()), default=0)
+        age = max(0, int(datetime.datetime.now().timestamp()) - oldest) if oldest else 0
+        return n, age
+    except Exception:  # noqa: BLE001
+        return None, None
+
+
+def check_pages_publish():
+    """内置：GitHub Pages 的日报/报告是否还在正常发布（2026-12-11 事故后新增）。
+
+    两个仓库、两类故障都覆盖，缺一不可：
+      hermes-dashboard/news/                 — 财经/科技早报页，每日产出；
+      trend-trading-system/reports/v6_daily/ — V6 报告页，周二~周六产出（**另一个仓**）。
+    每个站断言两件事：
+      「有没有在产」——最新一篇 dated page 的日期不能停在过去 N 天以前（N 按各站节奏定，给周末留余量）；
+      「有没有发出去」——该仓没有「超过 3h 还没 push 到 origin、且动的是 pages 子目录」的提交。
+        Pages 从 origin 构建：本地有、远端无 = 用户点开就是 404（V6 那次断更正是产了但没推上去）。
+    """
+    today = datetime.date.today()
+    problems, oks = [], []
+    for label, repo, pages_dir, pat, gap in PAGES_SITES:
+        nd, fn = _newest_dated_page(pages_dir, pat)
+        if not nd:
+            problems.append(f"{label}: 找不到任何 dated page")
+            continue
+        try:
+            age_d = (today - datetime.datetime.strptime(nd, "%Y%m%d").date()).days
+        except ValueError:
+            age_d = None
+        # 「有没有在产」
+        if age_d is not None and age_d > gap:
+            problems.append(f"{label}: 最新一篇 {fn}（{age_d} 天前，>{gap}d）疑似断更")
+        else:
+            oks.append(f"{label} 最新 {fn}")
+        # 「有没有发出去」
+        n, age = _unpushed_pages(repo, os.path.relpath(pages_dir, repo))
+        if n is None:
+            problems.append(f"{label}: 无法计算未推送提交（upstream?）")
+        elif n > 0 and age > 180 * 60:
+            problems.append(f"{label}: {n} 个本地页已 {age/3600:.1f}h 未 push 到 origin（Pages 会 404）")
+    if problems:
+        return "fail", " | ".join(problems[:4])
+    return "ok", " · ".join(oks) + "，均无掉队页"
+
+
 BUILTINS = {"cron": check_cron, "egress": check_egress, "provider_wiring": check_provider_wiring,
-            "vault_backup": check_vault_backup, "push_agent": check_push_agent}
+            "vault_backup": check_vault_backup, "push_agent": check_push_agent,
+            "pages_publish": check_pages_publish}
 
 
 def run_one(chk, now):
