@@ -31,3 +31,4 @@
 {"date": "2026-12-02", "time": "14:01", "main_flow_cum_yi": -556.59, "etf_amt_yi": 119.12, "delta_yi": null, "pct_rank_of_hist": 14, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-12-02", "time": "15:00", "main_flow_cum_yi": null, "etf_amt_yi": null, "delta_yi": null, "triggered": false, "error": "RuntimeError: 东财主力资金两条路径均失败: ('Connection aborted.', RemoteDisconnected('Remote end closed connection without response'))"}
 {"date": "2026-12-10", "time": "20:55", "main_flow_cum_yi": 230.43, "etf_amt_yi": 137.6, "delta_yi": null, "pct_rank_of_hist": 80, "triggered": false, "direction": "", "stale": false}
+{"date": "2026-12-11", "time": "10:01", "main_flow_cum_yi": 230.43, "etf_amt_yi": 43.66, "delta_yi": null, "pct_rank_of_hist": 76, "triggered": false, "direction": "", "stale": true}
