@@ -34,3 +34,4 @@
 {"date": "2026-12-11", "time": "10:01", "main_flow_cum_yi": 230.43, "etf_amt_yi": 43.66, "delta_yi": null, "pct_rank_of_hist": 76, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-12-11", "time": "11:01", "main_flow_cum_yi": 230.43, "etf_amt_yi": 67.02, "delta_yi": null, "pct_rank_of_hist": 76, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-12-11", "time": "14:00", "main_flow_cum_yi": 230.43, "etf_amt_yi": 107.24, "delta_yi": null, "pct_rank_of_hist": 76, "triggered": false, "direction": "", "stale": true}
+{"date": "2026-12-11", "time": "15:00", "main_flow_cum_yi": -235.67, "etf_amt_yi": 148.86, "delta_yi": null, "pct_rank_of_hist": 55, "triggered": false, "direction": "", "stale": false}
