@@ -614,7 +614,7 @@ def collect_pushes():
     rows = []
     # ① watchdog 管辖的 Hermes cron job
     slots = {"a4d70e50199b": "上午 08:00–12:00", "392103372da5": "下午 15:00–21:00",
-             "e95423c20e57": "周四凌晨 ~04:20", "9fe6f3c37c9d": "仅异常（不受窗口限）"}
+             "e95423c20e57": "上午 08:00–12:00", "9fe6f3c37c9d": "仅异常（不受窗口限）"}
     for jid, slot in slots.items():
         d = os.path.join(HOME, ".hermes/cron/output", jid)
         stamp_f = os.path.join(d, ".last_pushed_filename")
