@@ -183,19 +183,31 @@ def check_egress():
     """内置：本地代理端口是否可用（出网总闸）。
 
     背景（2026-10-11 事故）：Hermes 网关 / telegram-ai-bridge 的代理端口是「启动时读一次」
-    的静态配置（.hermes/.env HTTP_PROXY=127.0.0.1:7897 等 5 处硬编码）。代理客户端没在跑时
-    端口无监听 → 所有 Telegram 投递失败（用户端表现为「卡住/没回复」），且人不在电脑旁时
-    无法远程抢救（Telegram 本身就依赖该代理）。自愈机制 = ~/.local/bin/proxy-watchdog
-    （Hermes cron 560502e115f5，每 3 分钟探测→重启 Clash Verge）。
+    的静态配置。代理客户端没在跑时端口无监听 → 所有 Telegram 投递失败（用户端表现为
+    「卡住/没回复」），且人不在电脑旁时无法远程抢救（Telegram 本身就依赖该代理）。
+    2026-12-15 起代理客户端为 Karing（mixed 3067；原 Clash Verge 7897 已停用），
+    自愈机制 = ~/.local/bin/proxy-watchdog（Hermes cron 560502e115f5，每 3 分钟探测→必要时重启 Karing）。
     本检查把「出网总闸」纳入中枢盘点，fail 时随晨报/TG 告警。
     """
     wd = os.path.join(HOME, ".local/bin/proxy-watchdog")
     log = os.path.join(HOME, ".hermes/logs/proxy-watchdog.log")
+    port = None
+    try:
+        wd_txt = open(wd, encoding="utf-8").read()
+        m = re.search(r"PROXY_WATCHDOG_PORT:-(\d+)", wd_txt)
+        if m:
+            port = m.group(1)
+    except OSError:
+        pass
     recent = ""
     try:
         if os.path.exists(log):
             rec = [l for l in open(log, encoding="utf-8").read().splitlines()
                    if "RECOVERED" in l or "STILL DOWN" in l]
+            if port:
+                # 只显示当前端口的事件；迁移前 7897 的历史自愈不再带进看板
+                rec = [l for l in rec
+                       if re.search(rf"\(port {re.escape(port)}(?: healthy)?\)", l)]
             if rec:
                 recent = " · 最近自愈: " + rec[-1].strip()[-58:]
     except OSError:
@@ -207,7 +219,8 @@ def check_egress():
     except Exception as exc:  # noqa: BLE001
         return "error", f"watchdog 无法执行: {str(exc)[:80]}"
     if p.returncode == 0:
-        return "ok", "代理端口可用" + recent
+        msg = f"代理端口 {port} 可用" if port else "代理端口可用"
+        return "ok", msg + recent
     return "fail", ((p.stdout or p.stderr or "").strip()[:80] or "代理端口不可用")
 
 
