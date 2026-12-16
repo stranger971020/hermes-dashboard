@@ -43,3 +43,7 @@
 {"date": "2026-12-15", "time": "11:00", "main_flow_cum_yi": -35.8, "etf_amt_yi": 69.84, "delta_yi": null, "pct_rank_of_hist": 62, "triggered": false, "direction": "", "stale": true}
 {"date": "2026-12-15", "time": "14:01", "main_flow_cum_yi": -176.81, "etf_amt_yi": 104.87, "delta_yi": null, "pct_rank_of_hist": 50, "triggered": false, "direction": "", "stale": false}
 {"date": "2026-12-15", "time": "15:01", "main_flow_cum_yi": -187.03, "etf_amt_yi": 128.22, "delta_yi": -10.22, "pct_rank_of_hist": 50, "triggered": false, "direction": "", "stale": false}
+{"date": "2026-12-16", "time": "10:24", "main_flow_cum_yi": -101.09, "etf_amt_yi": 32.65, "delta_yi": null, "pct_rank_of_hist": 50, "triggered": false, "direction": "", "stale": false}
+{"date": "2026-12-16", "time": "11:24", "main_flow_cum_yi": -84.65, "etf_amt_yi": 92.56, "delta_yi": 16.44, "pct_rank_of_hist": 55, "triggered": false, "direction": "", "stale": false}
+{"date": "2026-12-16", "time": "14:28", "main_flow_cum_yi": -35.29, "etf_amt_yi": 138.95, "delta_yi": 49.36, "pct_rank_of_hist": 65, "triggered": true, "direction": "净流入突增", "stale": false}
+{"date": "2026-12-16", "time": "15:15", "main_flow_cum_yi": -46.47, "etf_amt_yi": 153.75, "delta_yi": -11.18, "pct_rank_of_hist": 55, "triggered": false, "direction": "", "stale": false}
