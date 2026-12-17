@@ -49,7 +49,7 @@ import json
 import os
 import subprocess
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 DASH = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(DASH, "quant_data.json")
@@ -495,7 +495,22 @@ def _action_for(text: str, phase: str) -> str:
                     "先跑 news_daily.sh 再刷新")
         return "预计次日 08:47/09:10 要闻刷新可自愈（vault 有今日文件时）；否则手动跑 news_daily.sh"
     if "政策" in text:
-        return "需人工：下次 EOD 是明日 17:30（手动跑 policy eod）"
+        # 政策 EOD cron = 工作日(Mon-Fri)17:30；按「当前时刻之后最近的工作日」算，
+        # 避免写死“明日”（交易日早上其实当天 17:30 就会重评）。2026-12-17。
+        now = datetime.now()
+        wd_cn = {0: "周一", 1: "周二", 2: "周三", 3: "周四", 4: "周五"}
+        label = "下一工作日 17:30"
+        for i in range(8):
+            day = now.date() + timedelta(days=i)
+            if day.weekday() >= 5:          # 周六/日无 EOD
+                continue
+            cand = datetime.combine(day, datetime.min.time()).replace(hour=17, minute=30)
+            if cand <= now:                 # 今天已过 17:30 → 顺延到下一工作日
+                continue
+            label = (f"今天{wd_cn[day.weekday()]} 17:30" if i == 0
+                     else f"{wd_cn[day.weekday()]}（{day.month}/{day.day}）17:30")
+            break
+        return f"需人工：下次 EOD {label}（手动跑 policy eod）"
     if "量化活跃度" in text:
         return "需人工：下次 18:30 才刷新（手动跑 collect_quant_activity.py）"
     if "量化持仓" in text:
