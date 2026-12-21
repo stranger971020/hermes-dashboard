@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "asof": "20261218",
-  "generated_at": "2026-12-21T09:07:50",
-  "expected_date": "20261218",
-  "stale_days": 0,
+  "generated_at": "2026-12-22T02:47:29",
+  "expected_date": null,
+  "stale_days": 4,
   "freshness": {
     "asof": "20261218",
-    "expected": "20261218",
-    "stale_days": 0,
-    "ok": true,
-    "source": "arg"
+    "expected": null,
+    "stale_days": 4,
+    "ok": false,
+    "source": "unknown"
   },
-  "entry_advice_ok": true,
+  "entry_advice_ok": false,
   "state": "normal",
   "state_label": "正常",
   "score": 0,
