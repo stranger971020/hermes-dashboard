@@ -1,17 +1,17 @@
 {
   "schema": 1,
   "asof": "20261222",
-  "generated_at": "2026-12-22T18:12:43",
-  "expected_date": "20261221",
+  "generated_at": "2026-12-22T23:10:29",
+  "expected_date": "20261222",
   "stale_days": 0,
   "freshness": {
     "asof": "20261222",
-    "expected": "20261221",
+    "expected": "20261222",
     "stale_days": 0,
-    "ok": false,
+    "ok": true,
     "source": "trade_cal"
   },
-  "entry_advice_ok": false,
+  "entry_advice_ok": true,
   "state": "normal",
   "state_label": "正常",
   "score": 0,
