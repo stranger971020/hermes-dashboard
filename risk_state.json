@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "asof": "20261218",
-  "generated_at": "2026-12-22T02:47:29",
-  "expected_date": null,
-  "stale_days": 4,
+  "asof": "20261221",
+  "generated_at": "2026-12-22T17:22:05",
+  "expected_date": "20261221",
+  "stale_days": 0,
   "freshness": {
-    "asof": "20261218",
-    "expected": null,
-    "stale_days": 4,
-    "ok": false,
-    "source": "unknown"
+    "asof": "20261221",
+    "expected": "20261221",
+    "stale_days": 0,
+    "ok": true,
+    "source": "trade_cal"
   },
-  "entry_advice_ok": false,
+  "entry_advice_ok": true,
   "state": "normal",
   "state_label": "正常",
   "score": 0,
@@ -28,20 +28,20 @@
   "metrics": {
     "g60": NaN,
     "g20": NaN,
-    "above_ma20": 0.6235,
-    "down_ratio": 0.6626,
+    "above_ma20": 0.7803,
+    "down_ratio": 0.1384,
     "shock5": 0,
     "shock10": 0,
-    "strong_ex5": 0.0374,
-    "ivol_ratio": 1.1262,
-    "lu": 50,
+    "strong_ex5": 0.0432,
+    "ivol_ratio": 1.1404,
+    "lu": 86,
     "ld": 10
   },
   "leverage": {
-    "asof": "20261218",
-    "total_yi": 22089.0,
-    "chg_5d_pct": -0.02,
-    "z": 0.54,
+    "asof": "20261221",
+    "total_yi": 22144.0,
+    "chg_5d_pct": 0.02,
+    "z": 0.57,
     "regime": "平稳"
   },
   "action": {
@@ -56,15 +56,6 @@
     "note": "初减后剩余仓位按「浮盈曾达+10% 后自持仓峰值收盘回撤 8%」清仓剩余；止损=成本-8%减半/-13%清仓。不预测顶，不因单日下跌砍掉全部仓位。"
   },
   "history": [
-    {
-      "trade_date": "20261123",
-      "frag_score": 5.0,
-      "frag_state": "fragile",
-      "down_ratio": 0.14516442887721345,
-      "above_ma20": 0.09496879875195008,
-      "g60": -0.14302151735332724,
-      "shock10": 4.0
-    },
     {
       "trade_date": "20261124",
       "frag_score": 5.0,
@@ -229,10 +220,19 @@
     },
     {
       "trade_date": "20261218",
-      "frag_score": 0.0,
-      "frag_state": "normal",
+      "frag_score": 2.0,
+      "frag_state": "warning",
       "down_ratio": 0.6625951141369644,
       "above_ma20": 0.6234679525818766,
+      "g60": -0.10525632546863783,
+      "shock10": 0.0
+    },
+    {
+      "trade_date": "20261221",
+      "frag_score": 0.0,
+      "frag_state": "normal",
+      "down_ratio": 0.13842147435897437,
+      "above_ma20": 0.7803212851405622,
       "g60": NaN,
       "shock10": 0.0
     }
