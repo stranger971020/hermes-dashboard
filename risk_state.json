@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "asof": "20261223",
-  "generated_at": "2026-12-24T00:38:20",
+  "generated_at": "2026-12-24T02:49:09",
   "expected_date": "20261223",
   "stale_days": 0,
   "freshness": {
@@ -9,7 +9,7 @@
     "expected": "20261223",
     "stale_days": 0,
     "ok": true,
-    "source": "trade_cal"
+    "source": "arg"
   },
   "entry_advice_ok": true,
   "state": "warning",
