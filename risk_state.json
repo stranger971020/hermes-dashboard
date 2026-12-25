@@ -1,15 +1,15 @@
 {
   "schema": 1,
   "asof": "20261225",
-  "generated_at": "2026-12-26T00:53:16",
-  "expected_date": null,
+  "generated_at": "2026-12-26T02:46:15",
+  "expected_date": "20261225",
   "stale_days": 0,
   "freshness": {
     "asof": "20261225",
-    "expected": null,
+    "expected": "20261225",
     "stale_days": 0,
     "ok": true,
-    "source": "unknown"
+    "source": "arg"
   },
   "entry_advice_ok": true,
   "state": "fragile",
